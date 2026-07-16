@@ -261,7 +261,8 @@ pub fn run() {
             commands::set_setting,
             commands::ai_summarize,
             commands::ai_ask,
-            commands::ai_digest,`r`n            commands::cancel_ai_digest,
+            commands::ai_digest,
+            commands::cancel_ai_digest,
             commands::ai_translate,
             commands::translate_article_preview,
             commands::storage_stats,
@@ -308,4 +309,5 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running Papr");
 }
+
 

@@ -103,3 +103,4 @@ objc2-foundation = "0.3"
 # objc2 to keep a single copy in the tree.
 objc2-web-kit = { version = "0.3", features = ["WKWebView"] }
 objc2-app-kit = { version = "0.3", features = ["NSColor", "NSWindow", "NSView", "NSResponder"] }
+tokio-util = "0.7"
