@@ -85,7 +85,13 @@ export interface Tag {
 }
 
 export type RuleField = "title" | "author" | "content" | "any";
-export type RuleAction = "skip" | "read" | "star";
+export type RuleAction = "skip" | "read" | "star" | "must" | "noise";
+
+/** Priority bucket: 0 must-read, 1 browse (default), 2 noise. */
+export type Priority = 0 | 1 | 2;
+export const PRIORITY_MUST: Priority = 0;
+export const PRIORITY_BROWSE: Priority = 1;
+export const PRIORITY_NOISE: Priority = 2;
 
 /** Dry-run result for a draft filter rule (see preview_rule command). */
 export interface RulePreview {
@@ -98,10 +104,27 @@ export interface Rule {
   name: string;
   enabled: boolean;
   feedId: number | null;
+  /** When set, rule applies to all feeds currently in this folder. */
+  folderId: number | null;
   field: RuleField;
   query: string;
   action: RuleAction;
   position: number;
+}
+
+/** A feed that needs attention (error / paused / stale). */
+export interface FeedHealth {
+  id: number;
+  title: string;
+  folderId: number | null;
+  folderName: string | null;
+  feedUrl: string;
+  fetchError: string | null;
+  lastFetchedAt: string | null;
+  unreadCount: number;
+  /** error | stale | paused */
+  status: "error" | "stale" | "paused" | string;
+  daysSinceFetch: number | null;
 }
 
 export interface ArticlePreviewTranslation {
@@ -126,6 +149,8 @@ export interface ArticleSummary {
   isRead: boolean;
   isStarred: boolean;
   readLater: boolean;
+  /** 0 must / 1 browse / 2 noise. */
+  priority: Priority;
 }
 
 export interface ArticleDetail {
@@ -143,6 +168,8 @@ export interface ArticleDetail {
   isRead: boolean;
   isStarred: boolean;
   readLater: boolean;
+  /** 0 must / 1 browse / 2 noise. */
+  priority: Priority;
   aiSummary: string | null;
   /** Cached translated body HTML, if a translation has been generated. */
   translatedHtml: string | null;
@@ -156,6 +183,9 @@ export interface SmartCounts {
   unread: number;
   starred: number;
   readLater: number;
+  today: number;
+  must: number;
+  noise: number;
 }
 
 /** A user highlight / annotation (mirrors models::Highlight). */
@@ -177,11 +207,15 @@ export type ArticleQuery =
   | { kind: "unread" }
   | { kind: "starred" }
   | { kind: "readLater" }
+  | { kind: "today" }
+  | { kind: "priority"; value: Priority }
   | { kind: "feed"; value: number }
   | { kind: "folder"; value: number }
   | { kind: "tag"; value: number };
 
 export type AiEvent =
+  | { type: "start"; data: { total: number } }
+  | { type: "stage"; data: "writing" | "formatting" }
   | { type: "delta"; data: string }
   | { type: "done" }
   | { type: "error"; data: string };

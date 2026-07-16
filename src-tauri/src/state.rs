@@ -6,6 +6,8 @@ use rusqlite::Connection;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::RwLock;
 use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
+use std::collections::HashMap;
 
 pub struct AppState {
     /// The writer SQLite connection, guarded by an async mutex. All mutations
@@ -34,6 +36,7 @@ pub struct AppState {
     /// (`take_pending_deep_link`); a live link, arriving after the listener
     /// exists, is emitted directly and never lands here.
     pending_deep_link: std::sync::Mutex<Option<String>>,
+    digest_tokens: std::sync::Mutex<HashMap<String, CancellationToken>>,
 }
 
 impl AppState {
@@ -47,8 +50,19 @@ impl AppState {
             http: RwLock::new(http),
             refresh_lock: Mutex::new(()),
             pending_deep_link: std::sync::Mutex::new(None),
+            digest_tokens: std::sync::Mutex::new(HashMap::new()),
         }
     }
+
+    pub fn register_digest(&self, id: String) -> CancellationToken {
+        let token = CancellationToken::new();
+        self.digest_tokens.lock().unwrap().insert(id, token.clone());
+        token
+    }
+    pub fn cancel_digest(&self, id: &str) -> bool {
+        self.digest_tokens.lock().unwrap().get(id).map(|t| { t.cancel(); true }).unwrap_or(false)
+    }
+    pub fn remove_digest(&self, id: &str) { self.digest_tokens.lock().unwrap().remove(id); }
 
     /// Stash a deep-link URL that arrived before the webview could receive it,
     /// so the frontend can pick it up once mounted. The most recent link wins —

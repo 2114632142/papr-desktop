@@ -1,4 +1,4 @@
-//! Papr — a local-first RSS reader. Tauri application entry point: opens the
+﻿//! Papr â€” a local-first RSS reader. Tauri application entry point: opens the
 //! database, wires shared state, installs the macOS tray, and starts the
 //! background refresh scheduler.
 
@@ -12,7 +12,7 @@ mod backing;
 mod commands;
 mod notify;
 mod page_view;
-// The tauri-coupled refresh scheduler (progress channels, AppHandle) — built on
+// The tauri-coupled refresh scheduler (progress channels, AppHandle) â€” built on
 // top of `papr_core::ingestion`. Was `ingestion::scheduler` before the split.
 mod scheduler;
 mod state;
@@ -25,14 +25,14 @@ use std::fs;
 use tauri::{Emitter, Manager};
 
 /// Handle every URL delivered through the `papr://` deep-link scheme. A
-/// `papr://subscribe?url=…` link focuses the main window and emits a
+/// `papr://subscribe?url=â€¦` link focuses the main window and emits a
 /// `deep-link-subscribe` event the frontend listens for to open the
 /// Add-feed dialog prefilled with the feed URL. Unrecognised links are
 /// ignored. Pure parsing lives in [`discovery::parse_deep_link`].
 ///
-/// A cold-start link is delivered to this handler from inside `setup()` —
+/// A cold-start link is delivered to this handler from inside `setup()` â€”
 /// *before* the webview has loaded and registered its `deep-link-subscribe`
-/// listener — so a bare `emit` would be dropped on the floor and the Add-feed
+/// listener â€” so a bare `emit` would be dropped on the floor and the Add-feed
 /// dialog would never open. The URL is therefore also buffered in `AppState`;
 /// the frontend drains that buffer once on mount, which catches the cold-start
 /// case. A live link, arriving after the listener exists, is delivered by the
@@ -79,12 +79,12 @@ pub fn run() {
 
     builder
         .setup(|app| {
-            // ── Database ──────────────────────────────────────────────
+            // â”€â”€ Database â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
             let data_dir = app.path().app_data_dir().expect("resolve app data dir");
             fs::create_dir_all(&data_dir).ok();
             let db_path = data_dir.join("papr.db");
             let conn = db::open(&db_path).expect("open database");
-            // A small pool of read-only connections for UI queries — under WAL
+            // A small pool of read-only connections for UI queries â€” under WAL
             // they run concurrently with the writer, so the interface stays
             // responsive while a background refresh is writing.
             let readers: Vec<_> = (0..READ_POOL_SIZE)
@@ -111,7 +111,7 @@ pub fn run() {
 
             app.manage(AppState::new(conn, readers, http));
 
-            // ── papr:// deep links (feature F6) ───────────────────────
+            // â”€â”€ papr:// deep links (feature F6) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
             // Registered after `app.manage` so the handler can always reach
             // `AppState` to buffer a cold-start link. Links opened while the
             // app is already running arrive here directly; a cold-start link
@@ -132,21 +132,21 @@ pub fn run() {
                 }
             }
 
-            // ── Themed native backing (kills the macOS resize flash) ──
+            // â”€â”€ Themed native backing (kills the macOS resize flash) â”€â”€
             // `tauri.conf.json` hardcodes a light window background and wry
             // leaves the WKWebView painting an opaque white backing (it only
             // disables that under its `transparent` feature, which we don't
-            // build). So between window creation and the webview's first paint —
-            // and in the strip a live resize exposes — a dark-theme user sees a
+            // build). So between window creation and the webview's first paint â€”
+            // and in the strip a live resize exposes â€” a dark-theme user sees a
             // white flash. `backing::apply` repaints every native surface that
             // can show through (drawsBackground / underPageBackgroundColor /
             // NSWindow). Done here before the first frame; the frontend
             // re-asserts it on every theme change. See backing.rs / tauri#14288.
             {
                 // Effective mode: explicit `mode`, else the legacy `theme` key
-                // ("dark" → dark) for installs that predate the palette/mode
-                // split, else — for a fresh install that hasn't mirrored any
-                // preference yet — follow the OS scheme, so a dark-OS first
+                // ("dark" â†’ dark) for installs that predate the palette/mode
+                // split, else â€” for a fresh install that hasn't mirrored any
+                // preference yet â€” follow the OS scheme, so a dark-OS first
                 // launch (default "system" mode) doesn't flash a light window.
                 let is_dark = match mode.as_deref() {
                     Some("dark") => true,
@@ -170,7 +170,10 @@ pub fn run() {
                     ("frost", true) => (0x1D, 0x1F, 0x23),
                     ("contrast", false) => (0xFF, 0xFF, 0xFF),
                     ("contrast", true) => (0x00, 0x00, 0x00),
-                    // Paper — dark honours the legacy dark-shade key.
+                    // Motion â€” near-black reader / cool white reader.
+                    ("motion", false) => (0xFB, 0xFB, 0xFE),
+                    ("motion", true) => (0x11, 0x11, 0x11),
+                    // Paper â€” dark honours the legacy dark-shade key.
                     (_, true) => match dark_shade.as_deref() {
                         Some("dimmer") => (0x1C, 0x17, 0x15),
                         Some("black") => (0x15, 0x10, 0x0F),
@@ -183,10 +186,10 @@ pub fn run() {
                 }
             }
 
-            // ── Menu-bar tray (keeps the app resident for refreshes) ──
+            // â”€â”€ Menu-bar tray (keeps the app resident for refreshes) â”€â”€
             tray::build(app.handle(), &lang, unread, latest_fetch.as_deref())?;
 
-            // ── Background refresh scheduler ──────────────────────────
+            // â”€â”€ Background refresh scheduler â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
             scheduler::spawn_scheduler(app.handle().clone());
 
             // Reflect the current unread count on the Dock badge at launch.
@@ -195,7 +198,7 @@ pub fn run() {
                 notify::update_badge(&badge_handle).await;
             });
 
-            // ── One-time card-thumbnail backfill ──────────────────────
+            // â”€â”€ One-time card-thumbnail backfill â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
             // Articles ingested before the body-image fallback have no
             // thumbnail even when their HTML embeds one. Adopt that first
             // image once, for existing rows. The HTML parse is heavy, so it
@@ -247,6 +250,7 @@ pub fn run() {
             commands::mark_read,
             commands::mark_starred,
             commands::mark_read_later,
+            commands::mark_priority,
             commands::mark_all_read,
             commands::smart_counts,
             commands::extract_fulltext,
@@ -257,7 +261,7 @@ pub fn run() {
             commands::set_setting,
             commands::ai_summarize,
             commands::ai_ask,
-            commands::ai_digest,
+            commands::ai_digest,`r`n            commands::cancel_ai_digest,
             commands::ai_translate,
             commands::translate_article_preview,
             commands::storage_stats,
@@ -286,6 +290,7 @@ pub fn run() {
             commands::delete_rule,
             commands::preview_rule,
             commands::apply_rule_to_existing,
+            commands::list_feed_health,
             commands::add_newsletter_source,
             commands::list_newsletter_sources,
             commands::remove_newsletter_source,
@@ -303,3 +308,4 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running Papr");
 }
+

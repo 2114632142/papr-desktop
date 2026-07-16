@@ -10,6 +10,7 @@ import type {
   ArticleSummary,
   DiscoveryResult,
   Feed,
+  FeedHealth,
   Folder,
   Highlight,
   NewsletterInput,
@@ -95,6 +96,7 @@ export function refreshFeeds(
 export const listArticles = (
   query: ArticleQuery,
   unreadOnly: boolean,
+  todayOnly: boolean,
   search: string | null,
   oldestFirst: boolean,
   limit: number,
@@ -103,6 +105,7 @@ export const listArticles = (
   invoke<ArticleSummary[]>("list_articles", {
     query,
     unreadOnly,
+    todayOnly,
     search,
     oldestFirst,
     limit,
@@ -115,12 +118,14 @@ export const listArticles = (
 export const articleIndex = (
   query: ArticleQuery,
   unreadOnly: boolean,
+  todayOnly: boolean,
   oldestFirst: boolean,
   articleId: number,
 ) =>
   invoke<number | null>("article_index", {
     query,
     unreadOnly,
+    todayOnly,
     oldestFirst,
     articleId,
   });
@@ -133,8 +138,15 @@ export const markStarred = (id: number, starred: boolean) =>
   invoke<void>("mark_starred", { id, starred });
 export const markReadLater = (id: number, value: boolean) =>
   invoke<void>("mark_read_later", { id, value });
-export const markAllRead = (query: ArticleQuery) =>
-  invoke<number>("mark_all_read", { query });
+export const markPriority = (id: number, priority: number) =>
+  invoke<void>("mark_priority", { id, priority });
+/** Mark a view read. Pass `beforeDays` (>0) to only flip articles older than
+ *  that many local calendar days — backlog 消肿, never deletes. */
+export const markAllRead = (query: ArticleQuery, beforeDays?: number | null) =>
+  invoke<number>("mark_all_read", {
+    query,
+    beforeDays: beforeDays ?? null,
+  });
 export const smartCounts = () => invoke<SmartCounts>("smart_counts");
 
 // ── full-text extraction ──
@@ -165,11 +177,12 @@ export function aiAsk(
   return invoke<void>("ai_ask", { question, onToken: channel });
 }
 
-export function aiDigest(onToken: (e: AiEvent) => void): Promise<void> {
+export function aiDigest(edition: string, requestId: string, onToken: (e: AiEvent) => void): Promise<void> {
   const channel = new Channel<AiEvent>();
   channel.onmessage = onToken;
-  return invoke<void>("ai_digest", { onToken: channel });
+  return invoke<void>("ai_digest", { edition, requestId, onToken: channel });
 }
+export const cancelAiDigest = (requestId: string) => invoke<void>("cancel_ai_digest", { requestId });
 
 /** Translate the article body into `lang` using `engine` (`llm` / `google` /
  *  `deepl` / `bing`). Progress is reported per batch over `onEvent` (start →
@@ -259,15 +272,25 @@ export const listRules = () => invoke<Rule[]>("list_rules");
 export const createRule = (
   name: string,
   feedId: number | null,
+  folderId: number | null,
   field: RuleField,
   query: string,
   action: RuleAction,
-) => invoke<number>("create_rule", { name, feedId, field, query, action });
+) =>
+  invoke<number>("create_rule", {
+    name,
+    feedId,
+    folderId,
+    field,
+    query,
+    action,
+  });
 export const updateRule = (
   id: number,
   name: string,
   enabled: boolean,
   feedId: number | null,
+  folderId: number | null,
   field: RuleField,
   query: string,
   action: RuleAction,
@@ -277,6 +300,7 @@ export const updateRule = (
     name,
     enabled,
     feedId,
+    folderId,
     field,
     query,
     action,
@@ -284,19 +308,34 @@ export const updateRule = (
 export const deleteRule = (id: number) => invoke<void>("delete_rule", { id });
 export const previewRule = (
   feedId: number | null,
+  folderId: number | null,
   field: RuleField,
   query: string,
-) => invoke<RulePreview>("preview_rule", { feedId, field, query });
+) =>
+  invoke<RulePreview>("preview_rule", { feedId, folderId, field, query });
 /** Apply a rule's action to the already-stored articles it matches; returns the
  *  number acted on. Run once after saving so the rule affects the existing
  *  backlog. A `skip` rule deletes its matches — confirm before calling. */
 export const applyRuleToExisting = (
   feedId: number | null,
+  folderId: number | null,
   field: RuleField,
   query: string,
   action: RuleAction,
 ) =>
-  invoke<number>("apply_rule_to_existing", { feedId, field, query, action });
+  invoke<number>("apply_rule_to_existing", {
+    feedId,
+    folderId,
+    field,
+    query,
+    action,
+  });
+
+/** Feeds with fetch errors, paused interval, or no fetch for N days. */
+export const listFeedHealth = (staleDays?: number) =>
+  invoke<FeedHealth[]>("list_feed_health", {
+    staleDays: staleDays ?? null,
+  });
 
 // ── highlights / annotations (F7) ──
 export interface NewHighlight {

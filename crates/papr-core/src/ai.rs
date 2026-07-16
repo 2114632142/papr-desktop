@@ -66,6 +66,8 @@ const MAX_SSE_BUFFER: usize = 8 * 1024 * 1024;
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase", tag = "type", content = "data")]
 pub enum AiEvent {
+    Start { total: usize },
+    Stage { name: String },
     Delta(String),
     Done,
     Error(String),
