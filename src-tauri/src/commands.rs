@@ -709,6 +709,7 @@ async fn stream_to_channel(
         Ok(outcome) if outcome.completed => {
             let _ = on_token.send(AiEvent::Done);
         }
+        Ok(_) => {}
         Err(e) => {
             let _ = on_token.send(AiEvent::Error(e.to_string()));
         }
