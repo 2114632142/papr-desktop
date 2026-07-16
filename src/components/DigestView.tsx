@@ -20,6 +20,7 @@ import Icon from "./Icon";
 /** Session cache so re-entering the digest view the same day doesn't re-stream
  *  unless the user explicitly regenerates. Keyed by calendar day in local TZ. */
 const sessionCache = new Map<string, { markdown: string; generatedAt: number }>();
+type DigestEdition = "morning" | "evening";
 
 function todayKey(): string {
   const d = new Date();
@@ -88,6 +89,7 @@ export default function DigestView() {
   const { t, i18n } = useTranslation();
   const openArticle = useUi((s) => s.openArticle);
   const day = todayKey();
+  const [edition, setEdition] = useState<DigestEdition>("morning");
   const dayLabel = formatDayLabel(day, i18n.language);
 
   // Candidate pool for stats + local fallback. "Recent 40" matches the backend
@@ -111,9 +113,12 @@ export default function DigestView() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [generatedAt, setGeneratedAt] = useState<number | null>(null);
   const [mode, setMode] = useState<"ai" | "local">("local");
+  const [progressLabel, setProgressLabel] = useState<string | null>(null);
+  const [isOffline, setIsOffline] = useState(!navigator.onLine);
   // Bump to force a regenerate even when a session cache exists.
   const [retry, setRetry] = useState(0);
   const runRef = useRef(0);
+  const requestIdRef = useRef<string | null>(null);
 
   const stats = useMemo(() => {
     const items = candidates.data ?? [];
@@ -134,7 +139,8 @@ export default function DigestView() {
   useEffect(() => {
     if (aiKey.isLoading || candidates.isLoading) return;
 
-    const cached = sessionCache.get(day);
+    const cacheKey = `${day}:${edition}`;
+    const cached = sessionCache.get(cacheKey);
     if (cached && retry === 0) {
       setMarkdown(cached.markdown);
       setGeneratedAt(cached.generatedAt);
@@ -153,7 +159,7 @@ export default function DigestView() {
       setFailed(false);
       setErrorMsg(null);
       if (localMarkdown) {
-        sessionCache.set(day, { markdown: localMarkdown, generatedAt: Date.now() });
+        sessionCache.set(cacheKey, { markdown: localMarkdown, generatedAt: Date.now() });
       }
       return;
     }
@@ -172,15 +178,19 @@ export default function DigestView() {
     setGeneratedAt(null);
 
     const requestId = crypto.randomUUID();
+    requestIdRef.current = requestId;
+    setProgressLabel(t("digest.stageWriting"));
     api
-      .aiDigest(day, requestId, (ev) => {
+      .aiDigest(edition, requestId, (ev) => {
         if (cancelled || runRef.current !== run) return;
-        if (ev.type === "delta") {
+        if (ev.type === "start") setProgressLabel(t("digest.stageWriting", { count: ev.data.total }));
+        else if (ev.type === "stage") setProgressLabel(ev.data === "formatting" ? t("digest.stageFormatting") : t("digest.stageWriting"));
+        else if (ev.type === "delta") {
           acc += ev.data;
           setMarkdown(acc);
         } else if (ev.type === "error") {
           sawErrorEvent = true;
-          setFailed(true);
+          setFailed(true); setIsOffline(!navigator.onLine);
           setErrorMsg(ev.data);
         }
       })
@@ -189,7 +199,7 @@ export default function DigestView() {
         const text = acc.trim();
         if (text) {
           const at = Date.now();
-          sessionCache.set(day, { markdown: text, generatedAt: at });
+          sessionCache.set(cacheKey, { markdown: text, generatedAt: at });
           setGeneratedAt(at);
         }
       })
@@ -203,6 +213,7 @@ export default function DigestView() {
           if (localMarkdown) {
             setMarkdown(localMarkdown);
             setMode("local");
+            setIsOffline(true);
           }
         }
       })
@@ -222,12 +233,19 @@ export default function DigestView() {
     // `retry` intentionally forces a re-run; localMarkdown is only used for the
     // no-key / error fallback paths and is safe to re-read on change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day, hasAiKey, aiKey.isLoading, candidates.isLoading, retry]);
+  }, [day, edition, hasAiKey, aiKey.isLoading, candidates.isLoading, retry, t]);
 
   const regenerate = useCallback(() => {
-    sessionCache.delete(day);
+    sessionCache.delete(`${day}:${edition}`);
     setRetry((n) => n + 1);
-  }, [day]);
+  }, [day, edition]);
+
+  const cancel = useCallback(async () => {
+    const requestId = requestIdRef.current;
+    runRef.current++;
+    if (requestId) try { await api.cancelAiDigest(requestId); } catch {}
+    setBusy(false); setProgressLabel(null);
+  }, []);
 
   const copyMarkdown = useCallback(async () => {
     if (!markdown) return;
@@ -324,6 +342,10 @@ export default function DigestView() {
           </div>
         </div>
         <div className="digest-bar-actions">
+          <div className="digest-editions" role="group" aria-label={t("digest.editionLabel")}>
+            {(["morning", "evening"] as DigestEdition[]).map((value) => <button key={value} className="digest-btn" aria-pressed={edition === value} onClick={() => { setEdition(value); setRetry(0); }}>{t(`digest.${value}`)}</button>)}
+          </div>
+          {busy && <button className="digest-btn" onClick={cancel}>{t("digest.cancel")}</button>}
           {hasAiKey && (
             <button
               className="digest-btn"
@@ -354,9 +376,10 @@ export default function DigestView() {
               <span className="ai-dot" />
               <span className="ai-dot" />
               <span className="ai-dot" />
-              <span style={{ marginLeft: 4 }}>{t("digest.generating")}</span>
+              <span style={{ marginLeft: 4 }}>{progressLabel || t("digest.generating")}</span>
             </div>
           )}
+          {isOffline && <div className="digest-banner" role="status"><Icon name="alert" size={13} /><span>{t("digest.offlineSnapshot")}</span></div>}
 
           {empty && (
             <div className="empty digest-empty">
