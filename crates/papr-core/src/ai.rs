@@ -13,6 +13,7 @@ use reqwest::{Client, Response};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 /// A token-delta sink. Returns `true` to keep streaming, `false` to stop early
 /// (e.g. the consumer went away). Used in place of a UI channel.
@@ -189,11 +190,12 @@ pub async fn stream_chat(
     user: &str,
     sink: &mut DeltaSink<'_>,
     max_tokens: u32,
+    cancel: &CancellationToken,
 ) -> AppResult<ChatOutcome> {
     if cfg.provider.is_openai_compatible() {
-        stream_openai(client, cfg, system, user, sink, max_tokens).await
+        stream_openai(client, cfg, system, user, sink, max_tokens, cancel).await
     } else {
-        stream_anthropic(client, cfg, system, user, sink, max_tokens).await
+        stream_anthropic(client, cfg, system, user, sink, max_tokens, cancel).await
     }
 }
 
@@ -207,12 +209,13 @@ pub async fn complete_chat(
     user: &str,
     max_tokens: u32,
 ) -> AppResult<String> {
+    let cancel = CancellationToken::new();
     // A sink that discards deltas; `consume_sse` still accumulates the full text.
     let mut discard = |_: &str| true;
     let outcome = if cfg.provider.is_openai_compatible() {
-        stream_openai(client, cfg, system, user, &mut discard, max_tokens).await
+        stream_openai(client, cfg, system, user, &mut discard, max_tokens, &cancel).await
     } else {
-        stream_anthropic(client, cfg, system, user, &mut discard, max_tokens).await
+        stream_anthropic(client, cfg, system, user, &mut discard, max_tokens, &cancel).await
     }?;
     Ok(outcome.text)
 }
@@ -224,6 +227,7 @@ async fn stream_anthropic(
     user: &str,
     sink: &mut DeltaSink<'_>,
     max_tokens: u32,
+    cancel: &CancellationToken,
 ) -> AppResult<ChatOutcome> {
     let body = json!({
         "model": cfg.model,
@@ -241,7 +245,7 @@ async fn stream_anthropic(
         .json(&body)
         .send()
         .await?;
-    consume_sse(resp, sink, Provider::Anthropic).await
+    consume_sse(resp, sink, Provider::Anthropic, cancel).await
 }
 
 async fn stream_openai(
@@ -251,6 +255,7 @@ async fn stream_openai(
     user: &str,
     sink: &mut DeltaSink<'_>,
     max_tokens: u32,
+    cancel: &CancellationToken,
 ) -> AppResult<ChatOutcome> {
     let body = json!({
         "model": cfg.model,
@@ -268,7 +273,7 @@ async fn stream_openai(
         .json(&body)
         .send()
         .await?;
-    consume_sse(resp, sink, Provider::OpenAi).await
+    consume_sse(resp, sink, Provider::OpenAi, cancel).await
 }
 
 /// What to do after handling one SSE line.
@@ -324,13 +329,17 @@ async fn consume_sse(
     resp: reqwest::Response,
     sink: &mut DeltaSink<'_>,
     provider: Provider,
+    cancel: &CancellationToken,
 ) -> AppResult<ChatOutcome> {
     let mut resp = ensure_success(resp, "AI API").await?;
 
     let mut buf: Vec<u8> = Vec::new();
     let mut full = String::new();
 
-    while let Some(chunk) = resp.chunk().await? {
+    while let Some(chunk) = tokio::select! {
+        _ = cancel.cancelled() => { return Ok(ChatOutcome { text: full, completed: false }); }
+        result = resp.chunk() => result?
+    } {
         buf.extend_from_slice(&chunk);
         // Guard against a provider that never delimits its frames: a buffer
         // this large is not a genuine SSE event, so fail instead of growing
