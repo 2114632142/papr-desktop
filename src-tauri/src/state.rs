@@ -3,11 +3,11 @@
 
 use reqwest::Client;
 use rusqlite::Connection;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::RwLock;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
-use std::collections::HashMap;
 
 pub struct AppState {
     /// The writer SQLite connection, guarded by an async mutex. All mutations
@@ -42,7 +42,10 @@ pub struct AppState {
 impl AppState {
     /// Build the shared state. `readers` must be non-empty.
     pub fn new(db: Connection, readers: Vec<Connection>, http: Client) -> Self {
-        assert!(!readers.is_empty(), "read pool must have at least one connection");
+        assert!(
+            !readers.is_empty(),
+            "read pool must have at least one connection"
+        );
         Self {
             db: Mutex::new(db),
             readers: readers.into_iter().map(Mutex::new).collect(),
@@ -60,9 +63,19 @@ impl AppState {
         token
     }
     pub fn cancel_digest(&self, id: &str) -> bool {
-        self.digest_tokens.lock().unwrap().get(id).map(|t| { t.cancel(); true }).unwrap_or(false)
+        self.digest_tokens
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|t| {
+                t.cancel();
+                true
+            })
+            .unwrap_or(false)
     }
-    pub fn remove_digest(&self, id: &str) { self.digest_tokens.lock().unwrap().remove(id); }
+    pub fn remove_digest(&self, id: &str) {
+        self.digest_tokens.lock().unwrap().remove(id);
+    }
 
     /// Stash a deep-link URL that arrived before the webview could receive it,
     /// so the frontend can pick it up once mounted. The most recent link wins —
@@ -98,14 +111,28 @@ impl AppState {
     /// poisoning carries no torn state — recover the guard rather than
     /// propagating the panic and taking the whole backend down.
     pub fn http(&self) -> Client {
-        self.http
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        self.http.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Swap in a freshly built HTTP client (e.g. after a proxy/timeout change).
     pub fn set_http(&self, client: Client) {
         *self.http.write().unwrap_or_else(|e| e.into_inner()) = client;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn digest_register_cancel_remove() {
+        let db = Connection::open_in_memory().unwrap();
+        let reader = Connection::open_in_memory().unwrap();
+        let state = AppState::new(db, vec![reader], Client::new());
+        let token = state.register_digest("r1".into());
+        assert!(!token.is_cancelled());
+        assert!(state.cancel_digest("r1"));
+        assert!(token.is_cancelled());
+        state.remove_digest("r1");
+        assert!(!state.cancel_digest("r1"));
     }
 }

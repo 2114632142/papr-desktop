@@ -1,4 +1,4 @@
-﻿//! Tauri command surface â€” the typed IPC boundary the React frontend calls.
+//! Tauri command surface â€” the typed IPC boundary the React frontend calls.
 //! All SQL is delegated to `db`; commands only orchestrate.
 
 use crate::ai::{self, AiConfig, AiEvent};
@@ -10,15 +10,15 @@ use crate::ingestion::newsletter::{self, NewsletterConfig};
 use crate::ingestion::sources::{self, Normalized};
 use crate::ingestion::{fetch, parse};
 use crate::models::*;
-use crate::scheduler;
 use crate::opml;
 use crate::sanitize;
+use crate::scheduler;
 use crate::state::AppState;
 use crate::translate;
 use serde::{Deserialize, Serialize};
 use tauri::{ipc::Channel, AppHandle, Emitter, Manager, State};
-use url::Url;
 use tokio_util::sync::CancellationToken;
+use url::Url;
 
 // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ native chrome â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -84,7 +84,11 @@ pub async fn add_feed(
     // expansion is a plain HTTP feed URL, so the rest of the pipeline handles
     // it with no further special-casing. Only touch the DB when it's actually
     // an rsshub link, so the common case pays nothing.
-    let url = if url.trim().get(..9).is_some_and(|s| s.eq_ignore_ascii_case("rsshub://")) {
+    let url = if url
+        .trim()
+        .get(..9)
+        .is_some_and(|s| s.eq_ignore_ascii_case("rsshub://"))
+    {
         let instance = {
             let conn = state.db.lock().await;
             db::get_setting(&conn, "rsshub_instance")?
@@ -138,11 +142,7 @@ pub async fn add_feed(
     let parsed = parse::parse_feed(&feed_bytes, &feed_url)?;
     let source_type = match forced_type {
         Some(t) => t,
-        None => parse::refine_source_type(
-            parse::detect_source_type(&feed_url),
-            &parsed,
-            &feed_url,
-        ),
+        None => parse::refine_source_type(parse::detect_source_type(&feed_url), &parsed, &feed_url),
     };
 
     let title = parsed
@@ -459,12 +459,7 @@ pub async fn mark_all_read(
     let n = {
         let state = app.state::<AppState>();
         let conn = state.db.lock().await;
-        db::mark_all_read_before(
-            &conn,
-            &query,
-            db::is_freshrss_connected(&conn),
-            before_days,
-        )?
+        db::mark_all_read_before(&conn, &query, db::is_freshrss_connected(&conn), before_days)?
     };
     let _ = app.emit("feeds-updated", 0);
     refresh_unread_surfaces(&app).await;
@@ -497,11 +492,7 @@ pub async fn smart_counts(state: State<'_, AppState>) -> AppResult<SmartCounts> 
 }
 
 #[tauri::command]
-pub async fn mark_priority(
-    state: State<'_, AppState>,
-    id: i64,
-    priority: i64,
-) -> AppResult<()> {
+pub async fn mark_priority(state: State<'_, AppState>, id: i64, priority: i64) -> AppResult<()> {
     let conn = state.db.lock().await;
     db::set_priority(&conn, id, priority)
 }
@@ -660,8 +651,7 @@ pub async fn import_opml(app: AppHandle, content: String) -> AppResult<usize> {
     // skipping and leaving the imported feeds empty until the next tick.
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
-        let _ =
-            scheduler::refresh_all(&app2, None, true, scheduler::RefreshScope::All).await;
+        let _ = scheduler::refresh_all(&app2, None, true, scheduler::RefreshScope::All).await;
     });
     Ok(count)
 }
@@ -682,11 +672,7 @@ pub async fn get_setting(state: State<'_, AppState>, key: String) -> AppResult<O
 }
 
 #[tauri::command]
-pub async fn set_setting(
-    state: State<'_, AppState>,
-    key: String,
-    value: String,
-) -> AppResult<()> {
+pub async fn set_setting(state: State<'_, AppState>, key: String, value: String) -> AppResult<()> {
     let conn = state.db.lock().await;
     db::set_setting(&conn, &key, &value)
 }
@@ -785,7 +771,12 @@ pub async fn ai_summarize(
     let (title, body, cfg, lang) = {
         let conn = state.read().await;
         let (title, body) = db::article_text(&conn, article_id)?;
-        (title, body, load_ai_config(&conn)?, response_language(&conn))
+        (
+            title,
+            body,
+            load_ai_config(&conn)?,
+            response_language(&conn),
+        )
     };
     // A title-only item (link-aggregator posts, some podcast/video feeds carry
     // no body text) gives the model nothing to summarize. Without this guard it
@@ -812,7 +803,16 @@ pub async fn ai_summarize(
     let user = format!("Title: {title}\n\n{}", truncate(&body, 8000));
 
     let http = state.http();
-    let outcome = stream_to_channel(&http, &cfg, &system, &user, &on_token, ai::MAX_TOKENS, &CancellationToken::new()).await?;
+    let outcome = stream_to_channel(
+        &http,
+        &cfg,
+        &system,
+        &user,
+        &on_token,
+        ai::MAX_TOKENS,
+        &CancellationToken::new(),
+    )
+    .await?;
     // Persist only a summary that streamed to completion. If the user closed
     // the AI panel mid-stream the channel was dropped and `outcome.text` holds
     // just a truncated fragment â€” caching that would make the next open show a
@@ -865,7 +865,16 @@ pub async fn ai_ask(
     };
 
     let http = state.http();
-    stream_to_channel(&http, &cfg, &system, &user, &on_token, ai::MAX_TOKENS, &CancellationToken::new()).await?;
+    stream_to_channel(
+        &http,
+        &cfg,
+        &system,
+        &user,
+        &on_token,
+        ai::MAX_TOKENS,
+        &CancellationToken::new(),
+    )
+    .await?;
     Ok(())
 }
 
@@ -880,39 +889,40 @@ pub async fn ai_digest(
     on_token: Channel<AiEvent>,
 ) -> AppResult<()> {
     let cancel = state.register_digest(request_id.clone());
-    let (cfg, articles, lang) = {
-        let conn = state.read().await;
-        (
-            load_ai_config(&conn)?,
-            // P0: recent articles (true "today" window lands in P1). Cap at 40
-            // so the prompt stays within the existing token budget.
-            db::digest_source(&conn, 40)?,
-            response_language(&conn),
-        )
-    };
-    if articles.is_empty() {
-        return Err(AppError::code("noArticles"));
-    }
+    let result = async {
+        let (cfg, articles, lang) = {
+            let conn = state.read().await;
+            (
+                load_ai_config(&conn)?,
+                // P0: recent articles (true "today" window lands in P1). Cap at 40
+                // so the prompt stays within the existing token budget.
+                db::digest_source(&conn, 40)?,
+                response_language(&conn),
+            )
+        };
+        if articles.is_empty() {
+            return Err(AppError::code("noArticles"));
+        }
 
-    let mut corpus = String::new();
-    let mut feed_set = std::collections::BTreeSet::new();
-    for (id, title, feed, text) in &articles {
-        feed_set.insert(feed.as_str());
-        corpus.push_str(&format!(
-            "- id={id} [{feed}] {title}: {}\n",
-            truncate(text, 400)
-        ));
-    }
-    let article_count = articles.len();
-    let feed_count = feed_set.len();
+        let mut corpus = String::new();
+        let mut feed_set = std::collections::BTreeSet::new();
+        for (id, title, feed, text) in &articles {
+            feed_set.insert(feed.as_str());
+            corpus.push_str(&format!(
+                "- id={id} [{feed}] {title}: {}\n",
+                truncate(text, 400)
+            ));
+        }
+        let article_count = articles.len();
+        let feed_count = feed_set.len();
 
-    let system = format!(
-        "You are the user's personal daily news briefer. Turn the provided \
+        let system = format!(
+            "You are the user's personal {edition} news briefer. Turn the provided \
          subscription articles into a skimmable structured digest â€” not a \
          chat reply, not a long essay.\n\n\
          Use exactly this markdown skeleton (adapt section labels to the \
          response language):\n\
-         # Today's Digest Â· <local date>\n\
+         # {edition} Briefing Â· <local date>\n\
          > Covering {feed_count} sources Â· {article_count} articles Â· generated at <HH:MM>\n\n\
          ## Headlines (3â€“5)\n\
          1. **Title** â€” one-line takeaway Â· source Â· [Read](papr://article/ID)\n\n\
@@ -930,20 +940,41 @@ pub async fn ai_digest(
          - Every concrete item should include [Read](papr://article/{{id}}) using \
            the numeric id from the corpus line\n\
          - Keep it scannable; no preamble, no closing remarks, no apology{lang}"
-    );
-    let user = format!("Articles from my feeds:\n\n{corpus}");
+        );
+        let user = format!("Articles from my feeds:\n\n{corpus}");
 
-    let _ = on_token.send(AiEvent::Start { total: article_count });
-    let _ = on_token.send(AiEvent::Stage { name: "writing".into() });
-    let http = state.http();
-    let result = stream_to_channel(&http, &cfg, &system, &user, &on_token, ai::MAX_TOKENS, &cancel).await;
+        let _ = on_token.send(AiEvent::Start {
+            total: article_count,
+        });
+        let _ = on_token.send(AiEvent::Stage {
+            name: "writing".into(),
+        });
+        let _ = on_token.send(AiEvent::Stage {
+            name: "formatting".into(),
+        });
+        let http = state.http();
+        let stream_result = stream_to_channel(
+            &http,
+            &cfg,
+            &system,
+            &user,
+            &on_token,
+            ai::MAX_TOKENS,
+            &cancel,
+        )
+        .await;
+        let result = stream_result.map(|_| ());
+        result
+    }
+    .await;
     state.remove_digest(&request_id);
-    result.map(|_| ())
+    result
 }
 
 #[tauri::command]
 pub fn cancel_ai_digest(state: State<'_, AppState>, request_id: String) -> AppResult<()> {
-    state.cancel_digest(&request_id); Ok(())
+    state.cancel_digest(&request_id);
+    Ok(())
 }
 
 /// Progress events streamed to the frontend during a translation. Reported once
@@ -960,7 +991,6 @@ pub enum TranslateEvent {
     /// The full sanitized translation, sent once on completion.
     Done { html: String },
 }
-
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1052,7 +1082,9 @@ pub async fn translate_article_preview(
     // tag" covers it, and a single prompt can never drift between the two paths.
     let system = translate::translate_system_prompt(translate::language_name(&target));
     let source = preview_translation_html(&title, &snippet);
-    let raw = backend.translate_batch(&http, &system, &source, &target).await?;
+    let raw = backend
+        .translate_batch(&http, &system, &source, &target)
+        .await?;
     let clean = sanitize::sanitize(raw.trim(), None);
     let translated_title = text_for_selector(&clean, "h1");
     let translated_snippet = text_for_selector(&clean, "p");
@@ -1141,7 +1173,9 @@ pub async fn ai_translate(
     let system = translate::translate_system_prompt(translate::language_name(&target));
     let mut full = String::new();
     for (i, batch) in batches.iter().enumerate() {
-        let raw = backend.translate_batch(&http, &system, batch, &target).await?;
+        let raw = backend
+            .translate_batch(&http, &system, batch, &target)
+            .await?;
         // Engine output (LLM or machine translation) is untrusted, so each batch
         // passes through the same sanitizer as feed HTML before it reaches the
         // webview or the database. Source URLs are already absolute (sanitized at
@@ -1149,7 +1183,10 @@ pub async fn ai_translate(
         let clean = sanitize::sanitize(raw.trim(), None);
         full.push_str(&clean);
         full.push('\n');
-        let _ = on_event.send(TranslateEvent::Batch { html: clean, done: i + 1 });
+        let _ = on_event.send(TranslateEvent::Batch {
+            html: clean,
+            done: i + 1,
+        });
     }
 
     let final_html = full.trim().to_string();
@@ -1258,8 +1295,15 @@ pub async fn freshrss_connect(
     provider: Option<String>,
 ) -> AppResult<()> {
     let state = app.state::<AppState>();
-    crate::sync::connect(&state.db, &state.http(), &url, &username, &password, provider.as_deref())
-        .await
+    crate::sync::connect(
+        &state.db,
+        &state.http(),
+        &url,
+        &username,
+        &password,
+        provider.as_deref(),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1337,11 +1381,7 @@ pub async fn rename_tag(state: State<'_, AppState>, id: i64, name: String) -> Ap
 }
 
 #[tauri::command]
-pub async fn set_tag_color(
-    state: State<'_, AppState>,
-    id: i64,
-    color: String,
-) -> AppResult<()> {
+pub async fn set_tag_color(state: State<'_, AppState>, id: i64, color: String) -> AppResult<()> {
     let conn = state.db.lock().await;
     db::set_tag_color(&conn, id, &color)
 }
@@ -1477,8 +1517,7 @@ pub async fn preview_rule(
     query: String,
 ) -> AppResult<RulePreview> {
     let conn = state.read().await;
-    let (count, samples) =
-        db::preview_rule(&conn, feed_id, folder_id, &field, query.trim())?;
+    let (count, samples) = db::preview_rule(&conn, feed_id, folder_id, &field, query.trim())?;
     Ok(RulePreview { count, samples })
 }
 
@@ -1537,7 +1576,11 @@ pub async fn add_newsletter_source(
         password: input.password.clone(),
         folder: {
             let f = input.folder.trim();
-            if f.is_empty() { "INBOX".to_string() } else { f.to_string() }
+            if f.is_empty() {
+                "INBOX".to_string()
+            } else {
+                f.to_string()
+            }
         },
     };
     if cfg.host.is_empty() || cfg.username.is_empty() || cfg.password.is_empty() {
@@ -1574,8 +1617,9 @@ pub async fn add_newsletter_source(
     )
     .await
     {
-        Ok(joined) => joined
-            .map_err(|e| AppError::other(format!("newsletter poll task: {e}")))??,
+        Ok(joined) => {
+            joined.map_err(|e| AppError::other(format!("newsletter poll task: {e}")))??
+        }
         Err(_) => return Err(AppError::code("newsletterPollTimeout")),
     };
 
@@ -1643,10 +1687,7 @@ pub async fn list_newsletter_sources(
 
 /// Remove a newsletter source and all of its ingested articles.
 #[tauri::command]
-pub async fn remove_newsletter_source(
-    state: State<'_, AppState>,
-    feed_id: i64,
-) -> AppResult<()> {
+pub async fn remove_newsletter_source(state: State<'_, AppState>, feed_id: i64) -> AppResult<()> {
     let conn = state.db.lock().await;
     db::delete_newsletter_source(&conn, feed_id)
 }
@@ -1809,4 +1850,3 @@ mod tests {
         assert_eq!(got, vec![None, Some("https://ex.com/".to_string())]);
     }
 }
-
