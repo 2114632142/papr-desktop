@@ -434,16 +434,18 @@ mod tests {
     async fn refresh_counts_success_and_failure_sources() {
         let rss = "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>Test</title><item><guid>stable-guid</guid><title>One</title><link>https://example.com/one</link><pubDate>Wed, 01 Jan 2020 00:00:00 GMT</pubDate></item></channel></rss>";
         let success_url = fixture(rss, "200 OK").await;
+        let failure_url = fixture("", "500 Internal Server Error").await;
         let (conn, path) = temp_db();
         db::insert_feed(&conn, &success_url, None, "ok", None, SourceType::Rss, None).unwrap();
-        db::insert_feed(&conn, "http://127.0.0.1:9/unreachable", None, "bad", None, SourceType::Rss, None).unwrap();
+        db::insert_feed(&conn, &failure_url, None, "bad", None, SourceType::Rss, None).unwrap();
         let db = Mutex::new(conn);
         let summary = refresh_core(&db, &reqwest::Client::new(), RefreshScope::All, |_| {}).await.unwrap();
         assert_eq!(summary.new_articles, 1);
         assert_eq!(summary.succeeded_sources, 1);
         assert_eq!(summary.failed_sources, 1);
         assert!(summary.ran);
-        let _ = std::fs::remove_file(path);
+        drop(db);
+        std::fs::remove_file(&path).expect("temporary refresh database cleanup");
     }
 
     #[tokio::test]
@@ -455,6 +457,7 @@ mod tests {
         assert_eq!(summary.succeeded_sources, 0);
         assert_eq!(summary.failed_sources, 0);
         assert!(!summary.ran);
-        let _ = std::fs::remove_file(path);
+        drop(db);
+        std::fs::remove_file(&path).expect("temporary refresh database cleanup");
     }
 }
