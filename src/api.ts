@@ -74,6 +74,9 @@ export const setFeedOpenMode = (
   id: number,
   mode: "reader" | "extracted" | "web" | null,
 ) => invoke<void>("set_feed_open_mode", { id, mode });
+/** Mark a feed as watched for preferential refresh and digest ranking. */
+export const setFeedWatched = (id: number, watched: boolean) =>
+  invoke<void>("set_feed_watched", { id, watched });
 
 /** Refresh feeds, reporting progress through the supplied callback. With no
  *  `scope` this refreshes every feed; pass `{ feedId }` for a single feed or

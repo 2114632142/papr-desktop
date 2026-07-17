@@ -491,7 +491,12 @@
       "global": "全局",
       "commandPalette": "命令面板",
       "refreshAll": "刷新所有订阅源",
-      "addFeed": "添加订阅源",
+      "watchFeed": "关注此源",
+    "unwatchFeed": "取消关注",
+    "watchedBadge": "已关注",
+    "toastWatched": "已关注 — 将优先刷新",
+    "toastUnwatched": "已取消关注",
+    "addFeed": "添加订阅源",
       "openSettings": "设置"
     },
     "notifications": {

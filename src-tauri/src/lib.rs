@@ -242,6 +242,7 @@ pub fn run() {
             commands::set_feed_refresh_interval,
             commands::set_feed_auto_translate,
             commands::set_feed_open_mode,
+            commands::set_feed_watched,
             commands::rename_feed,
             commands::refresh_feeds,
             commands::list_articles,

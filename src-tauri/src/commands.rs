@@ -213,6 +213,7 @@ pub async fn add_feed(
         refresh_interval_min: None,
         auto_translate: false,
         open_mode: None,
+        watched: false,
     })
 }
 
@@ -321,6 +322,16 @@ pub async fn set_feed_open_mode(
     }
     let conn = state.db.lock().await;
     db::set_feed_open_mode(&conn, id, mode.as_deref())
+}
+
+#[tauri::command]
+pub async fn set_feed_watched(
+    state: State<'_, AppState>,
+    id: i64,
+    watched: bool,
+) -> AppResult<()> {
+    let conn = state.db.lock().await;
+    db::set_feed_watched(&conn, id, watched)
 }
 
 #[tauri::command]
@@ -1629,6 +1640,7 @@ pub async fn add_newsletter_source(
         refresh_interval_min: None,
         auto_translate: false,
         open_mode: None,
+        watched: false,
     })
 }
 

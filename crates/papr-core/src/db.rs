@@ -317,6 +317,14 @@ static MIGRATIONS: LazyLock<Migrations> = LazyLock::new(|| {
                 REFERENCES folders(id) ON DELETE CASCADE;
             "#,
         ),
+        // v22 — watched feeds: user-flagged sources get preferential refresh
+        // and digest ranking ("local priority push", not cloud notifications).
+        M::up(
+            r#"
+            ALTER TABLE feeds ADD COLUMN watched INTEGER NOT NULL DEFAULT 0;
+            CREATE INDEX idx_feeds_watched ON feeds(watched);
+            "#,
+        ),
     ])
 });
 
@@ -534,8 +542,9 @@ pub fn list_feeds(conn: &Connection) -> AppResult<Vec<Feed>> {
         "SELECT f.id, f.feed_url, f.site_url, f.title, f.description, f.favicon_url,
                 f.folder_id, f.source_type, f.last_fetched_at, f.fetch_error,
                 (SELECT COUNT(*) FROM articles a WHERE a.feed_id = f.id AND a.is_read = 0),
-                f.refresh_interval_min, f.auto_translate, f.open_mode
-         FROM feeds f ORDER BY f.title COLLATE NOCASE",
+                f.refresh_interval_min, f.auto_translate, f.open_mode, f.watched
+         FROM feeds f
+         ORDER BY f.watched DESC, f.title COLLATE NOCASE",
     )?;
     let rows = stmt
         .query_map([], |r| {
@@ -554,6 +563,7 @@ pub fn list_feeds(conn: &Connection) -> AppResult<Vec<Feed>> {
                 refresh_interval_min: r.get(11)?,
                 auto_translate: r.get::<_, i64>(12)? != 0,
                 open_mode: r.get(13)?,
+                watched: r.get::<_, i64>(14)? != 0,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -593,13 +603,24 @@ pub fn feeds_due_for_refresh(
     conn: &Connection,
     global_min: i64,
 ) -> AppResult<Vec<FeedToRefresh>> {
+    // Watched feeds use half the effective interval (floor 5 minutes) so they
+    // "push" into the reader sooner without a separate scheduler. Still honour
+    // the never-refresh sentinel. Order watched first so a partial tick spends
+    // budget on priority sources first.
     let mut stmt = conn.prepare(
         "SELECT id, feed_url, etag, last_modified FROM feeds
          WHERE source_type != 'newsletter'
            AND COALESCE(refresh_interval_min, ?1) < ?2
            AND ( last_fetched_at IS NULL
                  OR (julianday('now') - julianday(last_fetched_at)) * 1440.0
-                    >= COALESCE(refresh_interval_min, ?1) )",
+                    >= CASE
+                         WHEN watched = 1 THEN
+                           MAX(5.0, COALESCE(refresh_interval_min, ?1) / 2.0)
+                         ELSE COALESCE(refresh_interval_min, ?1) * 1.0
+                       END )
+         ORDER BY watched DESC,
+                  CASE WHEN last_fetched_at IS NULL THEN 0 ELSE 1 END,
+                  last_fetched_at ASC",
     )?;
     let rows = stmt
         .query_map(params![global_min, REFRESH_OFF_MINUTES], |r| {
@@ -652,6 +673,15 @@ pub fn set_feed_refresh_interval(
     conn.execute(
         "UPDATE feeds SET refresh_interval_min = ?2 WHERE id = ?1",
         params![id, minutes],
+    )?;
+    Ok(())
+}
+
+/// Mark (or unmark) a feed as watched for preferential refresh and ranking.
+pub fn set_feed_watched(conn: &Connection, id: i64, watched: bool) -> AppResult<()> {
+    conn.execute(
+        "UPDATE feeds SET watched = ?2 WHERE id = ?1",
+        params![id, if watched { 1 } else { 0 }],
     )?;
     Ok(())
 }
@@ -1436,7 +1466,9 @@ pub fn digest_source(
     let mut stmt = conn.prepare(
         "SELECT a.id, a.title, f.title, substr(a.body_text, 1, 600)
          FROM articles a JOIN feeds f ON f.id = a.feed_id
-         ORDER BY datetime(COALESCE(a.published_at, a.fetched_at)) DESC, a.id DESC
+         ORDER BY f.watched DESC,
+                  datetime(COALESCE(a.published_at, a.fetched_at)) DESC,
+                  a.id DESC
          LIMIT ?1",
     )?;
     let rows = stmt

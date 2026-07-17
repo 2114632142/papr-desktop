@@ -269,6 +269,10 @@ enum FeedCmd {
         #[arg(long)]
         minutes: Option<i64>,
     },
+    /// Mark a feed as watched (preferential refresh + digest ranking).
+    Watch { id: i64 },
+    /// Clear the watched flag on a feed.
+    Unwatch { id: i64 },
 }
 
 #[derive(Subcommand)]
@@ -1202,6 +1206,14 @@ fn cmd_feed(path: &Path, cmd: FeedCmd) -> Result<String, AxiError> {
                 Some(m) => ok_line(format!("feed: #{id} refresh interval set to {m} min")),
                 None => ok_line(format!("feed: #{id} now follows the global interval")),
             }
+        }
+        FeedCmd::Watch { id } => {
+            db::set_feed_watched(&conn, id, true).map_err(db_err)?;
+            ok_line(format!("feed: #{id} watched"))
+        }
+        FeedCmd::Unwatch { id } => {
+            db::set_feed_watched(&conn, id, false).map_err(db_err)?;
+            ok_line(format!("feed: #{id} unwatched"))
         }
     }
 }

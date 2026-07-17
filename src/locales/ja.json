@@ -491,7 +491,12 @@
       "global": "全体",
       "commandPalette": "コマンドパレット",
       "refreshAll": "すべてのフィードを更新",
-      "addFeed": "フィードを追加",
+      "watchFeed": "フィードをウォッチ",
+    "unwatchFeed": "ウォッチ解除",
+    "watchedBadge": "ウォッチ中",
+    "toastWatched": "ウォッチしました — 優先更新されます",
+    "toastUnwatched": "ウォッチを解除しました",
+    "addFeed": "フィードを追加",
       "openSettings": "設定"
     },
     "notifications": {

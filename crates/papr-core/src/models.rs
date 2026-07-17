@@ -67,6 +67,9 @@ pub struct Feed {
     /// (embedded web view of the original page). `None` follows the default
     /// behaviour (reader view, honouring the global auto-extract preference).
     pub open_mode: Option<String>,
+    /// User-flagged "watched" feed: faster auto-refresh and higher rank in
+    /// digests / sidebar ordering.
+    pub watched: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

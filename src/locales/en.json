@@ -491,7 +491,12 @@
       "global": "Global",
       "commandPalette": "Command palette",
       "refreshAll": "Refresh all feeds",
-      "addFeed": "Add feed",
+      "watchFeed": "Watch feed",
+    "unwatchFeed": "Unwatch feed",
+    "watchedBadge": "Watched",
+    "toastWatched": "Feed watched — refreshes sooner",
+    "toastUnwatched": "Feed unwatched",
+    "addFeed": "Add feed",
       "openSettings": "Settings"
     },
     "notifications": {

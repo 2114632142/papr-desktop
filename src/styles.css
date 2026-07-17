@@ -145,7 +145,14 @@
   background: rgba(246, 240, 238, 0.10);
   color: var(--ink);
 }
-[data-palette="paper"][data-mode="dark"] .sb-item.active .sb-count { color: var(--muted); }
+[data-palette="paper"][data-mode="dark"] .sb-item.active .sb-watched {
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent);
+  opacity: 0.9;
+  flex-shrink: 0;
+}
+.sb-count { color: var(--muted); }
 
 [data-palette="paper"][data-mode="dark"] .art.active { background: rgba(246, 240, 238, 0.09); }
 [data-palette="paper"][data-mode="dark"] .art.active::before {

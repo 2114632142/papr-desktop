@@ -296,6 +296,17 @@ export default function Sidebar({
         label: t("sidebar.refreshFeed"),
         onClick: () => onRefresh({ feedId: f.id }),
       },
+      {
+        icon: f.watched ? "star-fill" : "star",
+        label: f.watched ? t("sidebar.unwatchFeed") : t("sidebar.watchFeed"),
+        onClick: () =>
+          guard(
+            api.setFeedWatched(f.id, !f.watched).then(() =>
+              qc.invalidateQueries({ queryKey: ["feeds"] }),
+            ),
+            f.watched ? t("sidebar.toastUnwatched") : t("sidebar.toastWatched"),
+          ),
+      },
       { separator: true },
       {
         icon: "settings",
@@ -525,6 +536,11 @@ export default function Sidebar({
     >
       <FeedAvatar title={f.title} faviconUrl={f.faviconUrl} seed={f.id} />
       <span className="sb-label">{f.title}</span>
+      {f.watched && (
+        <span className="sb-watched" title={t("sidebar.watchedBadge")} aria-label={t("sidebar.watchedBadge")}>
+          <Icon name="star-fill" size={11} />
+        </span>
+      )}
       {f.fetchError && (
         <span className="sb-warn" role="img" aria-label={t("sidebar.feedError")}>
           !

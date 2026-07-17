@@ -68,6 +68,8 @@ export interface Feed {
    *  or the embedded web view of the original page. `null` follows the default
    *  behaviour (reader view, honouring the global auto-extract preference). */
   openMode: "reader" | "extracted" | "web" | null;
+  /** Watched feeds refresh sooner and rank higher in digests. */
+  watched: boolean;
 }
 
 export interface Enclosure {
