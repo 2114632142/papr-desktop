@@ -80,10 +80,12 @@ afterEach(() => {
 
 beforeEach(() => {
   // Reset to known defaults so tests don't bleed through localStorage.
+  // ReaderFont must be a key of READER_FONTS ("serif" | "sans" | "hyperlegible");
+  // an unknown id leaves `font` undefined and applyLiveTokens() throws on font.stack.
   act(() => {
     useUi.getState().setDensity("cozy");
     useUi.getState().setReader({ readerSize: 17, readerLeading: 165, readerWidth: 680 });
-    useUi.getState().setReaderFont("literata");
+    useUi.getState().setReaderFont("serif");
   });
   applyLiveTokens();
 });
@@ -105,6 +107,7 @@ describe("SettingsDialog live previews", () => {
     // Marker stays rendered; density token on the root is what the mini list inherits.
     const after = document.querySelector(".settings-density-preview");
     expect(after).not.toBeNull();
+    expect(after!.querySelectorAll(".settings-density-preview-row").length).toBeGreaterThan(0);
     expect(document.documentElement.dataset.density).toBe("compact");
     expect(screen.getByText(/density preview|列表密度预览|リスト密度/i)).toBeTruthy();
   });
@@ -115,6 +118,11 @@ describe("SettingsDialog live previews", () => {
     const preview = document.querySelector(".settings-reading-preview");
     expect(preview).not.toBeNull();
     expect(preview!.querySelector(".settings-reading-preview-body")).not.toBeNull();
+    expect(document.documentElement.style.getPropertyValue("--reader-size")).toBe("17px");
+    expect(document.documentElement.style.getPropertyValue("--reader-leading")).toBe("1.65");
+    expect(document.documentElement.style.getPropertyValue("--reader-font")).toBe(
+      READER_FONTS.serif.stack,
+    );
 
     act(() => {
       useUi.getState().setReader({ readerSize: 20, readerLeading: 180 });
@@ -125,6 +133,12 @@ describe("SettingsDialog live previews", () => {
     expect(after).not.toBeNull();
     expect(document.documentElement.style.getPropertyValue("--reader-size")).toBe("20px");
     expect(document.documentElement.style.getPropertyValue("--reader-leading")).toBe("1.8");
+    expect(document.documentElement.style.getPropertyValue("--reader-font")).toBe(
+      READER_FONTS.serif.stack,
+    );
+    expect(document.documentElement.style.getPropertyValue("--reader-font-adjust")).toBe(
+      READER_FONTS.serif.adjust,
+    );
     // Static sample copy remains present under the new tokens.
     expect(
       after!.querySelector(".settings-reading-preview-body")?.textContent?.length,
