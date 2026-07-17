@@ -1403,16 +1403,22 @@ pub fn search_articles_for_rag(
     Ok(rows)
 }
 
-/// Recent articles as `(title, feed_title, text)` for building an AI digest.
-pub fn digest_source(conn: &Connection, limit: i64) -> AppResult<Vec<(String, String, String)>> {
+/// Recent articles as `(id, title, feed_title, text)` for building an AI digest.
+/// The id is required so the model can emit `papr://article/{id}` deep links.
+pub fn digest_source(
+    conn: &Connection,
+    limit: i64,
+) -> AppResult<Vec<(i64, String, String, String)>> {
     let mut stmt = conn.prepare(
-        "SELECT a.title, f.title, substr(a.body_text, 1, 600)
+        "SELECT a.id, a.title, f.title, substr(a.body_text, 1, 600)
          FROM articles a JOIN feeds f ON f.id = a.feed_id
          ORDER BY datetime(COALESCE(a.published_at, a.fetched_at)) DESC, a.id DESC
          LIMIT ?1",
     )?;
     let rows = stmt
-        .query_map(params![limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .query_map(params![limit], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
 }

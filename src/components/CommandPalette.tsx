@@ -20,6 +20,7 @@ export type CommandAction =
   | "add-feed"
   | "new-folder"
   | "opml"
+  | "open-digest"
   | "open-settings";
 
 interface Props {
@@ -49,6 +50,7 @@ const ACTIONS: { icon: IconName; labelKey: string; hint: string; action: Command
   { icon: "plus", labelKey: "commandPalette.actionAddFeed", hint: "A", action: "add-feed" },
   { icon: "folder", labelKey: "commandPalette.actionNewFolder", hint: "", action: "new-folder" },
   { icon: "open", labelKey: "commandPalette.actionOpml", hint: "", action: "opml" },
+  { icon: "sparkle", labelKey: "digest.title", hint: "", action: "open-digest" },
   { icon: "settings", labelKey: "commandPalette.actionOpenSettings", hint: modCombo(","), action: "open-settings" },
 ];
 

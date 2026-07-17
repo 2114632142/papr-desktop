@@ -198,6 +198,12 @@ pub async fn stream_chat(
     max_tokens: u32,
     cancel: &CancellationToken,
 ) -> AppResult<ChatOutcome> {
+    if cancel.is_cancelled() {
+        return Ok(ChatOutcome {
+            text: String::new(),
+            completed: false,
+        });
+    }
     if cfg.provider.is_openai_compatible() {
         stream_openai(client, cfg, system, user, sink, max_tokens, cancel).await
     } else {
@@ -242,15 +248,22 @@ async fn stream_anthropic(
         "stream": true,
         "messages": [{ "role": "user", "content": user }],
     });
-    let resp = client
+    let request = client
         .post(format!("{}/messages", cfg.base_url))
         .header("x-api-key", &cfg.api_key)
         .header("anthropic-version", "2023-06-01")
         .header("content-type", "application/json")
         .timeout(AI_REQUEST_TIMEOUT)
-        .json(&body)
-        .send()
-        .await?;
+        .json(&body);
+    let resp = tokio::select! {
+        _ = cancel.cancelled() => {
+            return Ok(ChatOutcome {
+                text: String::new(),
+                completed: false,
+            });
+        }
+        result = request.send() => result?
+    };
     consume_sse(resp, sink, Provider::Anthropic, cancel).await
 }
 
@@ -272,13 +285,20 @@ async fn stream_openai(
             { "role": "user", "content": user },
         ],
     });
-    let resp = client
+    let request = client
         .post(format!("{}/chat/completions", cfg.base_url))
         .bearer_auth(&cfg.api_key)
         .timeout(AI_REQUEST_TIMEOUT)
-        .json(&body)
-        .send()
-        .await?;
+        .json(&body);
+    let resp = tokio::select! {
+        _ = cancel.cancelled() => {
+            return Ok(ChatOutcome {
+                text: String::new(),
+                completed: false,
+            });
+        }
+        result = request.send() => result?
+    };
     consume_sse(resp, sink, Provider::OpenAi, cancel).await
 }
 
@@ -425,8 +445,10 @@ fn extract_delta(v: &Value, provider: Provider) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_delta, extract_error, Provider};
+    use super::{extract_delta, extract_error, stream_chat, AiConfig, Provider};
+    use reqwest::Client;
     use serde_json::json;
+    use tokio_util::sync::CancellationToken;
 
     #[test]
     fn openai_null_error_field_is_not_an_error() {
@@ -487,6 +509,30 @@ mod tests {
             extract_delta(&chunk, Provider::Anthropic).as_deref(),
             Some("world")
         );
+    }
+
+    #[tokio::test]
+    async fn pre_cancelled_stream_returns_incomplete_without_request() {
+        let client = Client::new();
+        let cfg = AiConfig::new(
+            Some("openai".into()),
+            Some("sk-test".into()),
+            Some("gpt-4.1-mini".into()),
+            Some("https://example.invalid".into()),
+        )
+        .unwrap();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let mut sink = |_delta: &str| -> bool {
+            panic!("pre-cancelled stream should not emit deltas")
+        };
+
+        let outcome = stream_chat(&client, &cfg, "system", "user", &mut sink, 32, &cancel)
+            .await
+            .unwrap();
+
+        assert!(!outcome.completed);
+        assert!(outcome.text.is_empty());
     }
 
     // --- handle_sse_line: per-line parsing, including the final unterminated
@@ -560,8 +606,6 @@ mod tests {
     }
 
     // --- AiConfig::new: normalising pasted credentials. ---
-
-    use super::AiConfig;
 
     #[test]
     fn config_trims_whitespace_off_a_pasted_api_key() {

@@ -24,11 +24,13 @@ vi.mock("../toast", () => ({
   reportError: vi.fn(),
 }));
 
+const tStable = (key: string, opts?: { count?: number }) =>
+  opts && opts.count != null ? `${key}:${opts.count}` : key;
+
 vi.mock("react-i18next", () => ({
   initReactI18next: { type: "3rdParty", init: () => {} },
   useTranslation: () => ({
-    t: (key: string, opts?: { count?: number }) =>
-      opts && opts.count != null ? `${key}:${opts.count}` : key,
+    t: tStable,
     i18n: { language: "en" },
   }),
 }));
@@ -66,7 +68,6 @@ describe("DigestView", () => {
         isRead: false,
         isStarred: false,
         readLater: false,
-        priority: 1,
       },
     ]);
     getSetting.mockImplementation(async (k: string) =>
@@ -86,6 +87,27 @@ describe("DigestView", () => {
     await waitFor(() => expect(screen.getByText("digest.cancel")).toBeTruthy());
     fireEvent.click(screen.getByText("digest.cancel"));
     await waitFor(() => expect(cancelAiDigest).toHaveBeenCalled());
+  });
+
+  it("first-run cancel restores the pre-run empty snapshot", async () => {
+    let push: ((ev: { type: string; data?: unknown }) => void) | null = null;
+    aiDigest.mockImplementation(
+      (_edition: string, _id: string, cb: (ev: { type: string; data?: unknown }) => void) => {
+        push = cb;
+        return new Promise(() => {});
+      },
+    );
+
+    renderDigest();
+    await waitFor(() => expect(aiDigest).toHaveBeenCalled());
+    expect(push).toBeTruthy();
+    push!({ type: "delta", data: "# Partial digest" });
+    await waitFor(() => expect(screen.getByText("Partial digest")).toBeTruthy());
+
+    fireEvent.click(screen.getByText("digest.cancel"));
+
+    await waitFor(() => expect(cancelAiDigest).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText("Partial digest")).toBeNull());
   });
 
   it("renders morning and evening edition controls", async () => {

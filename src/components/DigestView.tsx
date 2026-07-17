@@ -19,7 +19,13 @@ import Icon from "./Icon";
 
 /** Session cache so re-entering the digest view the same day doesn't re-stream
  *  unless the user explicitly regenerates. Keyed by calendar day in local TZ. */
-const sessionCache = new Map<string, { markdown: string; generatedAt: number }>();
+type DigestSnapshot = {
+  markdown: string;
+  generatedAt: number | null;
+  mode: "ai" | "local";
+};
+
+const sessionCache = new Map<string, DigestSnapshot>();
 type DigestEdition = "morning" | "evening";
 
 function todayKey(): string {
@@ -96,7 +102,7 @@ export default function DigestView() {
   // digest_source cap used by ai_digest in P0 (true today-window is P1).
   const candidates = useQuery({
     queryKey: ["digest-candidates", day],
-    queryFn: () => api.listArticles({ kind: "today" }, false, false, null, false, 80, 0),
+    queryFn: () => api.listArticles({ kind: "all" }, false, null, false, 80, 0),
     staleTime: 60_000,
   });
 
@@ -119,6 +125,11 @@ export default function DigestView() {
   const [retry, setRetry] = useState(0);
   const runRef = useRef(0);
   const requestIdRef = useRef<string | null>(null);
+  const preRunSnapshotRef = useRef<DigestSnapshot>({
+    markdown: "",
+    generatedAt: null,
+    mode: "local",
+  });
 
   // Keep offline badge honest: browser connectivity only. Config/API failures
   // use the error banner, not the offline snapshot label.
@@ -147,6 +158,12 @@ export default function DigestView() {
     });
   }, [candidates.data, dayLabel, t]);
 
+  const restoreSnapshot = useCallback((snapshot: DigestSnapshot) => {
+    setMarkdown(snapshot.markdown);
+    setGeneratedAt(snapshot.generatedAt);
+    setMode(snapshot.mode);
+  }, []);
+
   // Drive generation: prefer AI when a key is configured; otherwise show the
   // local scan. Session-cache hits skip the network entirely.
   useEffect(() => {
@@ -155,9 +172,7 @@ export default function DigestView() {
     const cacheKey = `${day}:${edition}`;
     const cached = sessionCache.get(cacheKey);
     if (cached && retry === 0) {
-      setMarkdown(cached.markdown);
-      setGeneratedAt(cached.generatedAt);
-      setMode(hasAiKey ? "ai" : "local");
+      restoreSnapshot(cached);
       setBusy(false);
       setFailed(false);
       setErrorMsg(null);
@@ -172,7 +187,11 @@ export default function DigestView() {
       setFailed(false);
       setErrorMsg(null);
       if (localMarkdown) {
-        sessionCache.set(cacheKey, { markdown: localMarkdown, generatedAt: Date.now() });
+        sessionCache.set(cacheKey, {
+          markdown: localMarkdown,
+          generatedAt: Date.now(),
+          mode: "local",
+        });
       }
       return;
     }
@@ -185,6 +204,11 @@ export default function DigestView() {
     // Keep the previous readable digest on screen while a new run streams.
     // Only swap in streamed text after the first delta of this run.
     const previous = sessionCache.get(cacheKey) ?? null;
+    preRunSnapshotRef.current = {
+      markdown,
+      generatedAt,
+      mode,
+    };
     let streaming = false;
 
     setMode("ai");
@@ -224,7 +248,7 @@ export default function DigestView() {
         if (text) {
           const at = Date.now();
           // Only cache complete successful streams — never partial cancel debris.
-          sessionCache.set(cacheKey, { markdown: text, generatedAt: at });
+          sessionCache.set(cacheKey, { markdown: text, generatedAt: at, mode: "ai" });
           setMarkdown(text);
           setGeneratedAt(at);
           setMode("ai");
@@ -254,6 +278,9 @@ export default function DigestView() {
       })
       .finally(() => {
         settled = true;
+        if (requestIdRef.current === requestId) {
+          requestIdRef.current = null;
+        }
         if (runRef.current === run) {
           setBusy(false);
           setProgressLabel(null);
@@ -265,17 +292,14 @@ export default function DigestView() {
       // Navigating away mid-run: restore the last good snapshot for this
       // edition so re-entry is never stuck on a truncated fragment.
       if (!settled && runRef.current === run) {
-        const snap = sessionCache.get(cacheKey);
-        if (snap) {
-          setMarkdown(snap.markdown);
-          setGeneratedAt(snap.generatedAt);
-        }
+        restoreSnapshot(preRunSnapshotRef.current);
       }
     };
-    // `retry` intentionally forces a re-run; localMarkdown is only used for the
-    // no-key / error fallback paths and is safe to re-read on change.
+    // `retry` intentionally forces a re-run. Omit markdown/generatedAt/mode so
+    // streaming setState does not restart the effect; omit `t` because i18n
+    // identity can change across renders without a real language switch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day, edition, hasAiKey, aiKey.isLoading, candidates.isLoading, retry, t]);
+  }, [day, edition, hasAiKey, aiKey.isLoading, candidates.isLoading, retry]);
 
   const regenerate = useCallback(() => {
     // Keep sessionCache so the current markdown stays visible while retrying.
@@ -293,15 +317,14 @@ export default function DigestView() {
         /* ignore */
       }
     }
-    const snap = sessionCache.get(cacheKey);
-    if (snap) {
-      setMarkdown(snap.markdown);
-      setGeneratedAt(snap.generatedAt);
-    }
+    requestIdRef.current = null;
+    const snap = sessionCache.get(cacheKey) ?? preRunSnapshotRef.current;
+    restoreSnapshot(snap);
     setBusy(false);
     setProgressLabel(null);
     setFailed(false);
-  }, [day, edition]);
+    setErrorMsg(null);
+  }, [day, edition, restoreSnapshot]);
 
   const copyMarkdown = useCallback(async () => {
     if (!markdown) return;

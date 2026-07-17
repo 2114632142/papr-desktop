@@ -355,7 +355,6 @@ pub async fn list_articles(
     state: State<'_, AppState>,
     query: ArticleQuery,
     unread_only: bool,
-    today_only: bool,
     search: Option<String>,
     oldest_first: bool,
     limit: i64,
@@ -366,7 +365,6 @@ pub async fn list_articles(
         &conn,
         &query,
         unread_only,
-        today_only,
         search.as_deref(),
         oldest_first,
         limit,
@@ -375,7 +373,7 @@ pub async fn list_articles(
 }
 
 /// 0-based position of `article_id` in the list `query` would produce (same
-/// unread/today filter + sort), or `None` if it isn't in that list. The frontend uses
+/// unread filter + sort), or `None` if it isn't in that list. The frontend uses
 /// it to page the virtual list down to an article opened from search and scroll
 /// it into view.
 #[tauri::command]
@@ -383,19 +381,11 @@ pub async fn article_index(
     state: State<'_, AppState>,
     query: ArticleQuery,
     unread_only: bool,
-    today_only: bool,
     oldest_first: bool,
     article_id: i64,
 ) -> AppResult<Option<i64>> {
     let conn = state.read().await;
-    db::article_index(
-        &conn,
-        &query,
-        unread_only,
-        today_only,
-        oldest_first,
-        article_id,
-    )
+    db::article_index(&conn, &query, unread_only, oldest_first, article_id)
 }
 
 #[tauri::command]
@@ -446,20 +436,12 @@ pub async fn mark_read_later(state: State<'_, AppState>, id: i64, value: bool) -
 }
 
 /// Mark every article matching `query` as read.
-///
-/// When `before_days` is `Some(n)` with `n > 0`, only articles older than
-/// `n` local calendar days are flipped. This is backlog "æ¶ˆè‚¿": it sets
-/// `is_read`, never deletes.
 #[tauri::command]
-pub async fn mark_all_read(
-    app: AppHandle,
-    query: ArticleQuery,
-    before_days: Option<i64>,
-) -> AppResult<usize> {
+pub async fn mark_all_read(app: AppHandle, query: ArticleQuery) -> AppResult<usize> {
     let n = {
         let state = app.state::<AppState>();
         let conn = state.db.lock().await;
-        db::mark_all_read_before(&conn, &query, db::is_freshrss_connected(&conn), before_days)?
+        db::mark_all_read(&conn, &query, db::is_freshrss_connected(&conn))?
     };
     let _ = app.emit("feeds-updated", 0);
     refresh_unread_surfaces(&app).await;
@@ -472,29 +454,17 @@ pub struct SmartCounts {
     unread: i64,
     starred: i64,
     read_later: i64,
-    today: i64,
-    must: i64,
-    noise: i64,
 }
 
 #[tauri::command]
 pub async fn smart_counts(state: State<'_, AppState>) -> AppResult<SmartCounts> {
     let conn = state.read().await;
-    let (unread, starred, read_later, today, must, noise) = db::smart_counts(&conn)?;
+    let (unread, starred, read_later) = db::smart_counts(&conn)?;
     Ok(SmartCounts {
         unread,
         starred,
         read_later,
-        today,
-        must,
-        noise,
     })
-}
-
-#[tauri::command]
-pub async fn mark_priority(state: State<'_, AppState>, id: i64, priority: i64) -> AppResult<()> {
-    let conn = state.db.lock().await;
-    db::set_priority(&conn, id, priority)
 }
 
 // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ full-text extraction â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -1427,7 +1397,6 @@ pub async fn create_rule(
     state: State<'_, AppState>,
     name: String,
     feed_id: Option<i64>,
-    folder_id: Option<i64>,
     field: String,
     query: String,
     action: String,
@@ -1440,7 +1409,6 @@ pub async fn create_rule(
         &conn,
         name.trim(),
         feed_id,
-        folder_id,
         &field,
         query.trim(),
         &action,
@@ -1455,7 +1423,6 @@ pub async fn update_rule(
     name: String,
     enabled: bool,
     feed_id: Option<i64>,
-    folder_id: Option<i64>,
     field: String,
     query: String,
     action: String,
@@ -1470,7 +1437,6 @@ pub async fn update_rule(
         name.trim(),
         enabled,
         feed_id,
-        folder_id,
         &field,
         query.trim(),
         &action,
@@ -1491,7 +1457,6 @@ pub async fn delete_rule(state: State<'_, AppState>, id: i64) -> AppResult<()> {
 pub async fn apply_rule_to_existing(
     state: State<'_, AppState>,
     feed_id: Option<i64>,
-    folder_id: Option<i64>,
     field: String,
     query: String,
     action: String,
@@ -1500,7 +1465,7 @@ pub async fn apply_rule_to_existing(
         return Err(AppError::code("emptyRuleQuery"));
     }
     let conn = state.db.lock().await;
-    db::apply_rule_to_existing(&conn, feed_id, folder_id, &field, query.trim(), &action)
+    db::apply_rule_to_existing(&conn, feed_id, &field, query.trim(), &action)
 }
 
 /// Persist a reordered tag list (ids in the new display order).
@@ -1522,23 +1487,12 @@ pub struct RulePreview {
 pub async fn preview_rule(
     state: State<'_, AppState>,
     feed_id: Option<i64>,
-    folder_id: Option<i64>,
     field: String,
     query: String,
 ) -> AppResult<RulePreview> {
     let conn = state.read().await;
-    let (count, samples) = db::preview_rule(&conn, feed_id, folder_id, &field, query.trim())?;
+    let (count, samples) = db::preview_rule(&conn, feed_id, &field, query.trim())?;
     Ok(RulePreview { count, samples })
-}
-
-/// Feeds that need attention: fetch errors, paused, or stale.
-#[tauri::command]
-pub async fn list_feed_health(
-    state: State<'_, AppState>,
-    stale_days: Option<i64>,
-) -> AppResult<Vec<papr_core::models::FeedHealth>> {
-    let conn = state.read().await;
-    db::list_feed_health(&conn, stale_days.unwrap_or(7))
 }
 
 // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ newsletter sources â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
