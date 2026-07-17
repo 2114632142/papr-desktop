@@ -30,3 +30,8 @@
 - `useRefreshController.test.tsx`: background=false now waits/asserts handler registration and invokes non-optional; unmount test asserts resolver registration before direct invocation.
 - Verification: hook/RefreshStatus 9 tests passed; DigestView/SettingsDialog 7 tests passed; `pnpm exec tsc --noEmit` passed; `git diff --check` passed.
 - ASCII JSON verification: en `'Success {{success}} \\xb7 Failed {{failed}}'`; zh/ja values contain `\\xb7`; all no `?`.
+
+## Error-key consistency fix (2026-07-17)
+- Unified manual/background hook failures to efreshStatus.refreshFailed.
+- Hook tests assert complete key; RefreshStatus mock translates key to Refresh failed and asserts no raw key.
+- Verification: 16 tests passed (hook 7, RefreshStatus 2, DigestView 4, SettingsDialog 3); tsc and diff check passed.
