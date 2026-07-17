@@ -576,6 +576,13 @@ export default function Sidebar({
           onClick={() => select({ kind: "all" }, t("smart.all"))}
         />
         <SbItem
+          icon="clock"
+          label={t("smart.today")}
+          count={showCounts ? counts.data?.today : undefined}
+          active={isActive({ kind: "today" })}
+          onClick={() => select({ kind: "today" }, t("smart.today"))}
+        />
+        <SbItem
           icon="unread"
           label={t("smart.unread")}
           count={showCounts ? counts.data?.unread : undefined}

@@ -529,8 +529,9 @@ function GeneralSection() {
           <Select
             value={prefs.startupView}
             options={[
-              { value: "all", label: t("settings.general.startupAll") },
+              { value: "today", label: t("smart.today") },
               { value: "unread", label: t("smart.unread") },
+              { value: "all", label: t("settings.general.startupAll") },
               { value: "starred", label: t("smart.starred") },
               { value: "last", label: t("settings.general.startupLast") },
             ]}

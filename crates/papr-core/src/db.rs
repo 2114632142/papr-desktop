@@ -1166,6 +1166,13 @@ fn article_filter(query: &ArticleQuery, unread_only: bool) -> (Vec<String>, Vec<
         ArticleQuery::Unread => where_clauses.push("a.is_read = 0".into()),
         ArticleQuery::Starred => where_clauses.push("a.is_starred = 1".into()),
         ArticleQuery::ReadLater => where_clauses.push("a.read_later = 1".into()),
+        // Local calendar day via SQLite's `localtime`. Effective date matches
+        // `list_articles` sort key so dateless rows still fall into "today"
+        // when they arrived today.
+        ArticleQuery::Today => where_clauses.push(
+            "date(datetime(COALESCE(a.published_at, a.fetched_at)), 'localtime') = date('now', 'localtime')"
+                .into(),
+        ),
         ArticleQuery::Feed(id) => {
             where_clauses.push("a.feed_id = ?".into());
             binds.push(Value::Integer(*id));
@@ -1606,6 +1613,10 @@ pub fn mark_all_read(
         ArticleQuery::All | ArticleQuery::Unread => ("1", None),
         ArticleQuery::Starred => ("is_starred = 1", None),
         ArticleQuery::ReadLater => ("read_later = 1", None),
+        ArticleQuery::Today => (
+            "date(datetime(COALESCE(published_at, fetched_at)), 'localtime') = date('now', 'localtime')",
+            None,
+        ),
         ArticleQuery::Feed(id) => ("feed_id = ?1", Some(*id)),
         ArticleQuery::Folder(id) => (
             "feed_id IN (SELECT id FROM feeds WHERE folder_id = ?1)",
@@ -2034,15 +2045,18 @@ pub fn apply_rule_to_existing(
     Ok(conn.execute(&sql, params_from_iter(binds))?)
 }
 
-/// (total unread, starred, read-later) counts for the sidebar smart folders.
-pub fn smart_counts(conn: &Connection) -> AppResult<(i64, i64, i64)> {
+/// (total unread, starred, read-later, today) counts for the sidebar smart folders.
+pub fn smart_counts(conn: &Connection) -> AppResult<(i64, i64, i64, i64)> {
     Ok(conn.query_row(
         "SELECT
             (SELECT COUNT(*) FROM articles WHERE is_read = 0),
             (SELECT COUNT(*) FROM articles WHERE is_starred = 1),
-            (SELECT COUNT(*) FROM articles WHERE read_later = 1)",
+            (SELECT COUNT(*) FROM articles WHERE read_later = 1),
+            (SELECT COUNT(*) FROM articles
+              WHERE date(datetime(COALESCE(published_at, fetched_at)), 'localtime')
+                    = date('now', 'localtime'))",
         [],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?)
 }
 

@@ -604,7 +604,7 @@ fn ok_line(text: String) -> Result<String, AxiError> {
 /// agent can act immediately (content first: live state, not a manual).
 fn cmd_home(path: &Path) -> Result<String, AxiError> {
     let conn = open_ro(path)?;
-    let (unread, starred, later) = db::smart_counts(&conn).map_err(db_err)?;
+    let (unread, starred, later, today) = db::smart_counts(&conn).map_err(db_err)?;
     let feeds = db::list_feeds(&conn).map_err(db_err)?;
 
     // Most recent unread first; fall back to recent reads when the inbox is clear.
@@ -624,6 +624,7 @@ fn cmd_home(path: &Path) -> Result<String, AxiError> {
     d.set("unread", unread);
     d.set("starred", starred);
     d.set("later", later);
+    d.set("today", today);
     d.set("feeds", feeds.len());
     if inbox_clear {
         d.set("inbox", "0 unread — all caught up");
@@ -1503,7 +1504,7 @@ fn cmd_settings(path: &Path, cmd: SettingsCmd) -> Result<String, AxiError> {
 fn cmd_stats(path: &Path) -> Result<String, AxiError> {
     let conn = open_ro(path)?;
     let (bytes, articles, feeds) = db::storage_stats(&conn).map_err(db_err)?;
-    let (unread, starred, later) = db::smart_counts(&conn).map_err(db_err)?;
+    let (unread, starred, later, today) = db::smart_counts(&conn).map_err(db_err)?;
     Ok(Doc::new()
         .set("stats", json!({
             "db_size": human_bytes(bytes),
@@ -1512,6 +1513,7 @@ fn cmd_stats(path: &Path) -> Result<String, AxiError> {
             "unread": unread,
             "starred": starred,
             "read_later": later,
+            "today": today,
         }))
         .into_toon())
 }
@@ -1689,6 +1691,7 @@ fn scope_label(query: &ArticleQuery, unread_only: bool) -> String {
     let base = match query {
         ArticleQuery::Starred => "starred",
         ArticleQuery::ReadLater => "read-later",
+        ArticleQuery::Today => "today",
         ArticleQuery::Feed(_) => "in feed",
         ArticleQuery::Folder(_) => "in folder",
         ArticleQuery::Tag(_) => "tagged",
@@ -1713,6 +1716,12 @@ fn count_articles(
         ArticleQuery::All | ArticleQuery::Unread => {
             (format!("SELECT count(*) FROM articles WHERE 1=1{unread}"), None)
         }
+        ArticleQuery::Today => (
+            format!(
+                "SELECT count(*) FROM articles WHERE                  date(datetime(COALESCE(published_at, fetched_at)), 'localtime')                  = date('now', 'localtime'){unread}"
+            ),
+            None,
+        ),
         ArticleQuery::Starred => (
             format!("SELECT count(*) FROM articles WHERE is_starred = 1{unread}"),
             None,

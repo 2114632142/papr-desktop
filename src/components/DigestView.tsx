@@ -98,11 +98,11 @@ export default function DigestView() {
   const [edition, setEdition] = useState<DigestEdition>("morning");
   const dayLabel = formatDayLabel(day, i18n.language);
 
-  // Candidate pool for stats + local fallback. "Recent 40" matches the backend
-  // digest_source cap used by ai_digest in P0 (true today-window is P1).
+  // Candidate pool for stats + local fallback: local-calendar "today" rows.
+  // Backend AI still uses digest_source (recent cap); FE stats/local scan use today.
   const candidates = useQuery({
     queryKey: ["digest-candidates", day],
-    queryFn: () => api.listArticles({ kind: "all" }, false, null, false, 80, 0),
+    queryFn: () => api.listArticles({ kind: "today" }, false, null, false, 80, 0),
     staleTime: 60_000,
   });
 

@@ -454,16 +454,18 @@ pub struct SmartCounts {
     unread: i64,
     starred: i64,
     read_later: i64,
+    today: i64,
 }
 
 #[tauri::command]
 pub async fn smart_counts(state: State<'_, AppState>) -> AppResult<SmartCounts> {
     let conn = state.read().await;
-    let (unread, starred, read_later) = db::smart_counts(&conn)?;
+    let (unread, starred, read_later, today) = db::smart_counts(&conn)?;
     Ok(SmartCounts {
         unread,
         starred,
         read_later,
+        today,
     })
 }
 

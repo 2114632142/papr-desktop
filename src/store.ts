@@ -42,7 +42,7 @@ export type Density = "compact" | "cozy" | "spacious";
 export type AppView = "reader" | "digest";
 
 export type ViewMode = "list" | "card";
-export type StartupView = "all" | "unread" | "starred" | "last";
+export type StartupView = "all" | "unread" | "starred" | "today" | "last";
 export type ReaderFont = "serif" | "sans" | "hyperlegible";
 
 /** Reader title/body typeface options. `stack` feeds the `--reader-font` CSS
@@ -279,8 +279,8 @@ function loadPrefs(): Prefs {
     ),
     startupView: ls.oneOf<StartupView>(
       "pref.startupView",
-      ["all", "unread", "starred", "last"],
-      "unread",
+      ["all", "unread", "starred", "today", "last"],
+      "today",
     ),
     hideReadOnStartup: ls.bool("pref.hideReadOnStartup", false),
     sidebarUnreadOnly: ls.bool("pref.sidebarUnreadOnly", false),
@@ -288,8 +288,8 @@ function loadPrefs(): Prefs {
 }
 
 export const useUi = create<UiState>((set, get) => ({
-  query: { kind: "all" },
-  queryLabel: i18n.t("smart.all"),
+  query: { kind: "today" },
+  queryLabel: i18n.t("smart.today"),
   selectedArticleId: null,
   view: "reader",
   unreadOnly: false,

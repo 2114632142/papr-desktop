@@ -188,6 +188,8 @@ pub enum ArticleQuery {
     Unread,
     Starred,
     ReadLater,
+    /// Local calendar day: effective date == today in the host timezone.
+    Today,
     Feed(i64),
     Folder(i64),
     Tag(i64),

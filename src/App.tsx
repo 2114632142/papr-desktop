@@ -177,6 +177,7 @@ export default function App() {
       unread: t("smart.unread"),
       starred: t("smart.starred"),
       readLater: t("smart.readLater"),
+      today: t("smart.today"),
     };
     if (startupView !== "last" && labels[startupView]) {
       useUi
