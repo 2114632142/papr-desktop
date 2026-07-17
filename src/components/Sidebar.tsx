@@ -95,6 +95,8 @@ export default function Sidebar({
   const actions = useArticleActions();
   const query = useUi((s) => s.query);
   const select = useUi((s) => s.select);
+  const view = useUi((s) => s.view);
+  const openDigest = useUi((s) => s.openDigest);
   const showCounts = useUi((s) => s.prefs.showSidebarCounts);
   const unreadOnly = useUi((s) => s.prefs.sidebarUnreadOnly);
   const setPref = useUi((s) => s.setPref);
@@ -561,6 +563,12 @@ export default function Sidebar({
         <div className="sb-section-title">
           <span>{t("sidebar.library")}</span>
         </div>
+        <SbItem
+          icon="sparkle"
+          label={t("smart.digest")}
+          active={view === "digest"}
+          onClick={() => openDigest()}
+        />
         <SbItem
           icon="inbox"
           label={t("smart.all")}

@@ -120,6 +120,19 @@ export default function DigestView() {
   const runRef = useRef(0);
   const requestIdRef = useRef<string | null>(null);
 
+  // Keep offline badge honest: browser connectivity only. Config/API failures
+  // use the error banner, not the offline snapshot label.
+  useEffect(() => {
+    const on = () => setIsOffline(false);
+    const off = () => setIsOffline(true);
+    window.addEventListener("online", on);
+    window.addEventListener("offline", off);
+    return () => {
+      window.removeEventListener("online", on);
+      window.removeEventListener("offline", off);
+    };
+  }, []);
+
   const stats = useMemo(() => {
     const items = candidates.data ?? [];
     const feeds = new Set(items.map((a) => a.feedId)).size;
@@ -169,13 +182,17 @@ export default function DigestView() {
     let settled = false;
     let sawErrorEvent = false;
     let acc = "";
+    // Keep the previous readable digest on screen while a new run streams.
+    // Only swap in streamed text after the first delta of this run.
+    const previous = sessionCache.get(cacheKey) ?? null;
+    let streaming = false;
 
     setMode("ai");
     setBusy(true);
     setFailed(false);
     setErrorMsg(null);
-    setMarkdown("");
-    setGeneratedAt(null);
+    // Intentionally do NOT clear markdown / generatedAt — old snapshot stays
+    // until a successful replacement (or an explicit local fallback).
 
     const requestId = crypto.randomUUID();
     requestIdRef.current = requestId;
@@ -183,14 +200,21 @@ export default function DigestView() {
     api
       .aiDigest(edition, requestId, (ev) => {
         if (cancelled || runRef.current !== run) return;
-        if (ev.type === "start") setProgressLabel(t("digest.stageWriting", { count: ev.data.total }));
-        else if (ev.type === "stage") setProgressLabel(ev.data === "formatting" ? t("digest.stageFormatting") : t("digest.stageWriting"));
-        else if (ev.type === "delta") {
+        if (ev.type === "start") {
+          setProgressLabel(t("digest.stageCollecting", { count: ev.data.total }));
+        } else if (ev.type === "stage") {
+          setProgressLabel(
+            ev.data === "formatting"
+              ? t("digest.stageFormatting")
+              : t("digest.stageWriting"),
+          );
+        } else if (ev.type === "delta") {
           acc += ev.data;
+          streaming = true;
           setMarkdown(acc);
         } else if (ev.type === "error") {
           sawErrorEvent = true;
-          setFailed(true); setIsOffline(!navigator.onLine);
+          setFailed(true);
           setErrorMsg(ev.data);
         }
       })
@@ -199,8 +223,14 @@ export default function DigestView() {
         const text = acc.trim();
         if (text) {
           const at = Date.now();
+          // Only cache complete successful streams — never partial cancel debris.
           sessionCache.set(cacheKey, { markdown: text, generatedAt: at });
+          setMarkdown(text);
           setGeneratedAt(at);
+          setMode("ai");
+        } else if (previous) {
+          setMarkdown(previous.markdown);
+          setGeneratedAt(previous.generatedAt);
         }
       })
       .catch((e) => {
@@ -208,26 +238,38 @@ export default function DigestView() {
         if (!sawErrorEvent) {
           setFailed(true);
           setErrorMsg(errorText(e));
-          // Soft-fall back to the local scan so the view is never empty on a
-          // config/key error — the user can still regenerate once fixed.
-          if (localMarkdown) {
-            setMarkdown(localMarkdown);
-            setMode("local");
-            setIsOffline(true);
-          }
+        }
+        // Soft-fall back to the local scan on failure so the view is never
+        // empty. Config/key errors stay on the error banner — not offline.
+        if (localMarkdown) {
+          setMarkdown(localMarkdown);
+          setMode("local");
+          setGeneratedAt(Date.now());
+        } else if (previous) {
+          setMarkdown(previous.markdown);
+          setGeneratedAt(previous.generatedAt);
+        } else if (streaming) {
+          // Partial stream without a usable fallback — restore nothing extra.
         }
       })
       .finally(() => {
         settled = true;
-        if (runRef.current === run) setBusy(false);
+        if (runRef.current === run) {
+          setBusy(false);
+          setProgressLabel(null);
+        }
       });
 
     return () => {
       cancelled = true;
-      // Drop a partial stream if the user navigates away mid-generation so a
-      // re-entry doesn't freeze on a truncated fragment.
+      // Navigating away mid-run: restore the last good snapshot for this
+      // edition so re-entry is never stuck on a truncated fragment.
       if (!settled && runRef.current === run) {
-        setMarkdown("");
+        const snap = sessionCache.get(cacheKey);
+        if (snap) {
+          setMarkdown(snap.markdown);
+          setGeneratedAt(snap.generatedAt);
+        }
       }
     };
     // `retry` intentionally forces a re-run; localMarkdown is only used for the
@@ -236,16 +278,30 @@ export default function DigestView() {
   }, [day, edition, hasAiKey, aiKey.isLoading, candidates.isLoading, retry, t]);
 
   const regenerate = useCallback(() => {
-    sessionCache.delete(`${day}:${edition}`);
+    // Keep sessionCache so the current markdown stays visible while retrying.
     setRetry((n) => n + 1);
-  }, [day, edition]);
+  }, []);
 
   const cancel = useCallback(async () => {
     const requestId = requestIdRef.current;
+    const cacheKey = `${day}:${edition}`;
     runRef.current++;
-    if (requestId) try { await api.cancelAiDigest(requestId); } catch {}
-    setBusy(false); setProgressLabel(null);
-  }, []);
+    if (requestId) {
+      try {
+        await api.cancelAiDigest(requestId);
+      } catch {
+        /* ignore */
+      }
+    }
+    const snap = sessionCache.get(cacheKey);
+    if (snap) {
+      setMarkdown(snap.markdown);
+      setGeneratedAt(snap.generatedAt);
+    }
+    setBusy(false);
+    setProgressLabel(null);
+    setFailed(false);
+  }, [day, edition]);
 
   const copyMarkdown = useCallback(async () => {
     if (!markdown) return;

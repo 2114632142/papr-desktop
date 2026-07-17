@@ -38,6 +38,9 @@ export function resolveMode(mode: Mode): ResolvedMode {
   return mode;
 }
 export type Density = "compact" | "cozy" | "spacious";
+/** Which surface owns the right-hand reading pane. */
+export type AppView = "reader" | "digest";
+
 export type ViewMode = "list" | "card";
 export type StartupView = "all" | "unread" | "starred" | "last";
 export type ReaderFont = "serif" | "sans" | "hyperlegible";
@@ -135,6 +138,8 @@ interface UiState {
   queryLabel: string;
   /** Currently open article, or null. */
   selectedArticleId: number | null;
+  /** Which surface owns the reading pane (`reader` article vs `digest` briefing). */
+  view: AppView;
   /** Hide already-read articles in the list. */
   unreadOnly: boolean;
   /** Sort the list oldest-first instead of newest-first. */
@@ -182,6 +187,9 @@ interface UiState {
 
   select: (query: ArticleQuery, label: string) => void;
   openArticle: (id: number | null) => void;
+  /** Switch the reading pane to the daily digest (first-class smart view). */
+  openDigest: () => void;
+
   toggleUnreadOnly: () => void;
   toggleSort: () => void;
   setListAnchor: (offset: number) => void;
@@ -283,6 +291,7 @@ export const useUi = create<UiState>((set, get) => ({
   query: { kind: "all" },
   queryLabel: i18n.t("smart.all"),
   selectedArticleId: null,
+  view: "reader",
   unreadOnly: false,
   sortOldest: false,
   listAnchor: 0,
@@ -324,9 +333,21 @@ export const useUi = create<UiState>((set, get) => ({
     // can restore it next launch.
     ls.set("lastView", JSON.stringify({ query, label }));
     // Reset the paging anchor: a new selection always opens at the newest page.
-    set({ query, queryLabel: label, selectedArticleId: null, listAnchor: 0 });
+    // Leaving the digest view restores the ordinary reader pane.
+    set({ query, queryLabel: label, selectedArticleId: null, listAnchor: 0, view: "reader" });
   },
-  openArticle: (id) => set({ selectedArticleId: id }),
+  openArticle: (id) =>
+    set((s) => ({
+      selectedArticleId: id,
+      // Opening a concrete article always leaves the digest surface.
+      view: id != null ? "reader" : s.view,
+    })),
+  openDigest: () =>
+    set({
+      view: "digest",
+      // Keep list selection; only the reading pane switches to DigestView.
+      selectedArticleId: null,
+    }),
   // Toggling a filter/sort rebuilds the list, so re-anchor to the newest page.
   toggleUnreadOnly: () => set((s) => ({ unreadOnly: !s.unreadOnly, listAnchor: 0 })),
   toggleSort: () => set((s) => ({ sortOldest: !s.sortOldest, listAnchor: 0 })),

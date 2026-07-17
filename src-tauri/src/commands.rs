@@ -944,15 +944,19 @@ pub async fn ai_digest(
         );
         let user = format!("Articles from my feeds:\n\n{corpus}");
 
+        // Honour cancel between selection and the network call so a quick
+        // cancel does not still open an HTTP stream.
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
+
         let _ = on_token.send(AiEvent::Start {
             total: article_count,
         });
-        let _ = on_token.send(AiEvent::Stage {
-            name: "writing".into(),
-        });
-        let _ = on_token.send(AiEvent::Stage {
-            name: "formatting".into(),
-        });
+        // Only emit verifiable stages: writing begins when we open the stream.
+        // (Formatting is not a separate backend phase — the model streams
+        // finished markdown — so we do not invent a second pre-stream stage.)
+        let _ = on_token.send(AiEvent::Stage("writing".into()));
         let http = state.http();
         let stream_result = stream_to_channel(
             &http,
@@ -964,6 +968,11 @@ pub async fn ai_digest(
             &cancel,
         )
         .await;
+        // After a completed stream the body is already final; surface a brief
+        // formatting stage only when the run was not cancelled mid-flight.
+        if stream_result.is_ok() && !cancel.is_cancelled() {
+            let _ = on_token.send(AiEvent::Stage("formatting".into()));
+        }
         let result = stream_result.map(|_| ());
         result
     }

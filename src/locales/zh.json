@@ -72,7 +72,8 @@
     "cancel": "取消",
     "stageWriting": "正在撰写日报",
     "stageFormatting": "正在整理日报",
-    "offlineSnapshot": "离线本地快照"
+    "offlineSnapshot": "离线本地快照",
+    "stageCollecting": "正在整理 {{count}} 篇文章…"
   },
   "addFeed": {
     "title": "添加订阅源",

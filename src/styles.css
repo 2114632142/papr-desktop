@@ -3036,3 +3036,190 @@ button { font-family: inherit; }
 }
 .hl-export-menu .ctx-item:disabled,
 .send-to-menu .ctx-item:disabled { opacity: 0.5; cursor: default; }
+
+/* ===== Daily digest ===== */
+.digest-view {
+  min-width: 0;
+}
+.digest-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 22px 12px;
+  border-bottom: 1px solid var(--hair);
+  background: color-mix(in oklab, var(--reader) 88%, transparent);
+  backdrop-filter: blur(12px);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex-shrink: 0;
+}
+.digest-bar-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.digest-bar-ico {
+  color: var(--accent);
+  display: inline-flex;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+.digest-bar-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+  line-height: 1.3;
+}
+.digest-bar-date {
+  font-weight: 500;
+  color: var(--muted);
+}
+.digest-bar-meta {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--muted-2);
+  line-height: 1.4;
+}
+.digest-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.digest-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--hair);
+  border-radius: 7px;
+  background: var(--panel-2);
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background .12s, color .12s, border-color .12s;
+}
+.digest-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+  border-color: var(--hair-strong);
+}
+.digest-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.digest-scroll {
+  flex: 1;
+  min-height: 0;
+}
+.digest-content {
+  padding-top: 8px;
+  max-width: min(var(--reader-width), 100%);
+}
+.digest-loading {
+  margin: 28px 0 12px;
+}
+.digest-empty {
+  min-height: 280px;
+}
+.digest-error {
+  margin: 24px 0;
+}
+.digest-error-actions {
+  display: flex;
+  gap: 8px;
+}
+.digest-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 18px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.digest-banner-btn {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font-weight: 600;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  padding: 0;
+}
+.digest-banner-btn:hover { opacity: 0.85; }
+.digest-prose a[href^="papr://"] {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in oklab, var(--accent) 35%, transparent);
+}
+.digest-prose a[href^="papr://"]:hover {
+  border-bottom-color: var(--accent);
+}
+.digest-streaming {
+  display: inline-flex;
+  margin-top: 8px;
+}
+[data-reduce-motion="true"] .digest-bar {
+  backdrop-filter: none;
+  background: var(--reader);
+}
+[data-palette="motion"] .digest-bar {
+  background: color-mix(in oklab, var(--panel) 55%, transparent);
+  border-bottom-color: color-mix(in oklab, var(--hair) 80%, transparent);
+}
+
+/* Empty state */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--muted);
+  font-size: 13px;
+  gap: 12px;
+}
+.empty .glyph {
+  width: 56px; height: 56px;
+  border-radius: 14px;
+  background: var(--panel);
+  border: 1px solid var(--hair);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-2);
+}
+/* On the dark reader surface --panel is *darker* than --reader, so the glyph
+   reads as a black tile punched into the page. Lift it with a faint neutral
+   wash instead — the same way active rows lift in dark — so it sits as a quiet
+   mark on the sheet, not a hole in it. */
+[data-mode="dark"] .empty .glyph { background: rgba(246, 240, 238, 0.05); }
+.empty-retry {
+  background: var(--panel);
+  border: 1px solid var(--hair);
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 6px 12px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background .12s, color .12s;
+}
+.empty-retry:hover { background: var(--hover); color: var(--ink); }
+.empty-retry:disabled { opacity: 0.5; cursor: default; }

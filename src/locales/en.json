@@ -72,7 +72,8 @@
     "cancel": "Cancel",
     "stageWriting": "Writing digest",
     "stageFormatting": "Formatting digest",
-    "offlineSnapshot": "Offline local snapshot"
+    "offlineSnapshot": "Offline local snapshot",
+    "stageCollecting": "Sorting {{count}} articles…"
   },
   "addFeed": {
     "title": "Add feed",
@@ -506,25 +507,25 @@
       "dndNightDesc": "Don't show notifications between 22:00 and 08:00"
     },
     "advanced": {
-    "health": {
-      "title": "Feed health",
-      "intro": "Feeds that failed to fetch, are paused, or have gone quiet.",
-      "empty": "All feeds look healthy.",
-      "error": "Error",
-      "stale": "Stale",
-      "paused": "Paused",
-      "never": "Never fetched",
-      "daysAgo": "{{days}}d ago",
-      "pause": "Pause refresh",
-      "resume": "Resume refresh",
-      "refresh": "Refresh now",
-      "moveOut": "Move out of folder",
-      "unsubscribe": "Unsubscribe",
-      "open": "Open feed",
-      "pausedToast": "Auto-refresh paused for this feed",
-      "resumedToast": "Auto-refresh resumed",
-      "staleDays": "Stale threshold (days)"
-    },
+      "health": {
+        "title": "Feed health",
+        "intro": "Feeds that failed to fetch, are paused, or have gone quiet.",
+        "empty": "All feeds look healthy.",
+        "error": "Error",
+        "stale": "Stale",
+        "paused": "Paused",
+        "never": "Never fetched",
+        "daysAgo": "{{days}}d ago",
+        "pause": "Pause refresh",
+        "resume": "Resume refresh",
+        "refresh": "Refresh now",
+        "moveOut": "Move out of folder",
+        "unsubscribe": "Unsubscribe",
+        "open": "Open feed",
+        "pausedToast": "Auto-refresh paused for this feed",
+        "resumedToast": "Auto-refresh resumed",
+        "staleDays": "Stale threshold (days)"
+      },
       "experimental": "Experimental features",
       "dedup": "Smart deduplication",
       "dedupDesc": "When multiple feeds push the same link, keep only the first one fetched",

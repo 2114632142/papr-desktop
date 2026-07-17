@@ -17,6 +17,7 @@ import type { ArticleQuery, ArticleSummary, Feed } from "./types";
 import Sidebar from "./components/Sidebar";
 import ArticleList from "./components/ArticleList";
 import Reader from "./components/Reader";
+import DigestView from "./components/DigestView";
 import CommandPalette, { type CommandAction } from "./components/CommandPalette";
 import SettingsDialog from "./components/SettingsDialog";
 import AddFeedDialog from "./components/AddFeedDialog";
@@ -96,6 +97,7 @@ export default function App() {
   const aiWidth = useUi((s) => s.aiWidth);
   const reduceMotion = useUi((s) => s.prefs.reduceMotion);
   const focusMode = useUi((s) => s.focusMode);
+  const view = useUi((s) => s.view);
 
   const activeToast = useToasts((s) => s.current);
   const dismissToast = useToasts((s) => s.dismiss);
@@ -360,6 +362,9 @@ export default function App() {
       case "add-feed": setAddFeed(true); break;
       case "new-folder": setNewFolder(true); break;
       case "opml": openSettings("subscriptions"); break;
+      case "open-digest":
+        useUi.getState().openDigest();
+        break;
       case "open-settings": openSettings(); break;
     }
   };
@@ -527,7 +532,11 @@ export default function App() {
             onToast={showToast}
           />
           <ArticleList onToast={showToast} />
-          <Reader onToast={showToast} />
+          {view === "digest" ? (
+            <DigestView />
+          ) : (
+            <Reader onToast={showToast} />
+          )}
           {/* Pane resize handles. Hidden in focus mode (the sidebar + list are
               hidden then, collapsing the grid to a single reader column). They
               sit at the column boundaries via the `left` offset below. */}

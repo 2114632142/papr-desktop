@@ -72,7 +72,8 @@
     "cancel": "キャンセル",
     "stageWriting": "ダイジェストを作成中",
     "stageFormatting": "ダイジェストを整形中",
-    "offlineSnapshot": "オフラインのローカルスナップショット"
+    "offlineSnapshot": "オフラインのローカルスナップショット",
+    "stageCollecting": "{{count}} 件の記事を整理中…"
   },
   "addFeed": {
     "title": "フィードを追加",

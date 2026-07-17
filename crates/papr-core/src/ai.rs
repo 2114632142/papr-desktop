@@ -66,8 +66,12 @@ const MAX_SSE_BUFFER: usize = 8 * 1024 * 1024;
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase", tag = "type", content = "data")]
 pub enum AiEvent {
+    /// Candidate count selected for this digest run.
     Start { total: usize },
-    Stage { name: String },
+    /// Progress stage name. Serialized as a bare string under `data` so the
+    /// frontend contract `{ type: "stage", data: "writing" | "formatting" }`
+    /// matches without an extra object wrapper.
+    Stage(String),
     Delta(String),
     Done,
     Error(String),
