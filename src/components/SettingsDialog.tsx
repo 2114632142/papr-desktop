@@ -634,6 +634,39 @@ function AppearanceSection() {
             onChange={setViewMode}
           />
         </Row>
+        {/* Static mini-list: inherits global data-density + surface tokens.
+            Do not nest the real article list — settings must stay side-effect free. */}
+        <div className="settings-density-preview" aria-hidden="true">
+          <div className="settings-preview-label">
+            {t("settings.appearance.densityPreview")}
+          </div>
+          <div className="settings-density-preview-list">
+            <div className="settings-density-preview-row">
+              <div className="settings-density-preview-title">
+                {t("settings.appearance.previewItem1")}
+              </div>
+              <div className="settings-density-preview-meta">
+                {t("settings.appearance.previewFeed1")}
+              </div>
+            </div>
+            <div className="settings-density-preview-row">
+              <div className="settings-density-preview-title">
+                {t("settings.appearance.previewItem2")}
+              </div>
+              <div className="settings-density-preview-meta">
+                {t("settings.appearance.previewFeed2")}
+              </div>
+            </div>
+            <div className="settings-density-preview-row">
+              <div className="settings-density-preview-title">
+                {t("settings.appearance.previewItem3")}
+              </div>
+              <div className="settings-density-preview-meta">
+                {t("settings.appearance.previewFeed3")}
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
       <div className="settings-group">
         <h3 className="settings-group-title">{t("settings.appearance.details")}</h3>
@@ -714,6 +747,21 @@ function ReadingSection() {
             onChange={(v) => setReader({ readerLeading: v })}
           />
         </Row>
+        {/* Static sample article driven by existing --reader-* CSS variables.
+            Do not nest Reader: opening settings must not touch webview lifecycle. */}
+        <div className="settings-reading-preview" aria-hidden="true">
+          <div className="settings-preview-label">
+            {t("settings.reading.preview")}
+          </div>
+          <div className="settings-reading-preview-article">
+            <div className="settings-reading-preview-title">
+              {t("settings.reading.previewTitle")}
+            </div>
+            <div className="settings-reading-preview-body">
+              <p>{t("settings.reading.previewBody")}</p>
+            </div>
+          </div>
+        </div>
       </div>
       <div className="settings-group">
         <h3 className="settings-group-title">{t("settings.reading.layout")}</h3>

@@ -1,15 +1,19 @@
 import { defineConfig } from "vitest/config";
+import react from "@vitejs/plugin-react";
 
-// Vitest covers the dependency-free, pure logic modules: the browser-extension
-// feed detection (feature F6) and the highlight re-anchoring algorithm
-// (feature F7, `src/lib/anchor.ts`). Both run in a plain node environment —
-// React component files are deliberately excluded; they would need a DOM.
+// Pure logic modules run in node. Component tests (Settings live previews)
+// need a DOM via jsdom and the React plugin for JSX/TSX transforms.
 export default defineConfig({
+  plugins: [react()],
   test: {
     include: [
       "extension/test/**/*.test.{js,ts}",
       "src/lib/**/*.test.ts",
+      "src/components/**/*.test.tsx",
     ],
-    environment: "node",
+    environmentMatchGlobs: [
+      ["src/components/**/*.test.tsx", "jsdom"],
+      ["**/*", "node"],
+    ],
   },
 });
