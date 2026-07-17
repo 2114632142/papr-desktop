@@ -711,7 +711,7 @@
   },
   "refreshStatus": {
     "lastRefresh": "Last refresh",
-    "sources": "Success {{success}} ? Failed {{failed}}",
+    "sources": "Success {{success}} \u00b7 Failed {{failed}}",
     "refreshFailed": "Refresh failed"
   },
   "update": {

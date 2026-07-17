@@ -24,3 +24,9 @@
 - `git diff --check`: passed.
 - App error toast translates i18n keys via `t(refreshStatus.message)`; locale diff restored to minimal UTF-8 keys with no `?` placeholders.
 - Hook tests independently cover single-flight, scoped retry, manual success, background filtering/dedup/reset, and unmount cleanup; component tests independently cover success metadata and retry click.
+
+## Task 3 locale/test hardening (99af1cc)
+- `src/locales/en.json` `refreshStatus.sources` corrected to `Success {{success}} \\u00b7 Failed {{failed}}` via ASCII byte replacement; zh/ja unchanged and no `?`.
+- `useRefreshController.test.tsx`: background=false now waits/asserts handler registration and invokes non-optional; unmount test asserts resolver registration before direct invocation.
+- Verification: hook/RefreshStatus 9 tests passed; DigestView/SettingsDialog 7 tests passed; `pnpm exec tsc --noEmit` passed; `git diff --check` passed.
+- ASCII JSON verification: en `'Success {{success}} \\xb7 Failed {{failed}}'`; zh/ja values contain `\\xb7`; all no `?`.
