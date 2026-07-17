@@ -5,7 +5,11 @@ use std::path::Path;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct StartupStatus { pub ready: bool, pub code: Option<String>, pub message: Option<String> }
+pub struct StartupStatus {
+    pub ready: bool,
+    pub code: Option<String>,
+    pub message: Option<String>,
+}
 pub struct StartupStatusState(pub StartupStatus);
 
 #[cfg(test)]
@@ -24,8 +28,11 @@ pub struct StartupMetadata {
     pub dark_shade: Option<String>,
 }
 
-pub fn initialize_database_with_metadata(data_dir: &Path) -> AppResult<(AppState, StartupMetadata)> {
-    fs::create_dir_all(data_dir).map_err(|e| crate::error::AppError::other(e.to_string()))?;
+pub fn initialize_database_with_metadata(
+    data_dir: &Path,
+) -> AppResult<(AppState, StartupMetadata)> {
+    fs::create_dir_all(data_dir)
+        .map_err(|e| crate::error::AppError::other(e.to_string()))?;
     let path = data_dir.join("papr.db");
     let conn = db::open(&path)?;
     let readers = (0..4).map(|_| db::open_reader(&path)).collect::<Result<Vec<_>, _>>()?;
@@ -44,12 +51,41 @@ pub fn initialize_database_with_metadata(data_dir: &Path) -> AppResult<(AppState
 
 #[cfg(test)]
 pub fn startup_status_for_result(result: AppResult<AppState>) -> StartupStatus {
-    match result { Ok(_) => StartupStatus { ready: true, code: None, message: None }, Err(_) => StartupStatus { ready: false, code: Some("database_unavailable".into()), message: Some("Database could not be opened".into()) } }
+    match result {
+        Ok(_) => StartupStatus {
+            ready: true,
+            code: None,
+            message: None,
+        },
+        Err(_) => StartupStatus {
+            ready: false,
+            code: Some("database_unavailable".into()),
+            message: None,
+        },
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test] fn invalid_data_directory_returns_safe_status() { let file=tempfile::NamedTempFile::new().unwrap(); let status=startup_status_for_result(initialize_database(file.path())); assert!(!status.ready); assert_eq!(status.code.as_deref(),Some("database_unavailable")); assert!(!status.message.as_deref().unwrap_or_default().contains("api_key")); }
-    #[test] fn initializes_database_and_readers() { let dir=tempfile::tempdir().unwrap(); let _=initialize_database(dir.path()).unwrap(); assert!(dir.path().join("papr.db").exists()); }
+
+    #[test]
+    fn invalid_data_directory_returns_safe_status() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let status = startup_status_for_result(initialize_database(file.path()));
+        assert!(!status.ready);
+        assert_eq!(status.code.as_deref(), Some("database_unavailable"));
+        assert!(status.message.is_none());
+    }
+
+    #[tokio::test]
+    async fn initializes_database_and_four_usable_readers() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = initialize_database(dir.path()).unwrap();
+        assert!(dir.path().join("papr.db").exists());
+        assert_eq!(state.reader_pool_len(), 4);
+        let reader = state.read().await;
+        let value: i64 = reader.query_row("SELECT 1", [], |row| row.get(0)).unwrap();
+        assert_eq!(value, 1);
+    }
 }

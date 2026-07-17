@@ -18,3 +18,11 @@ StartupGate 在 ready 时注入 QueryClientProvider/App，failure 时仅挂 Star
 
 ## Concerns
 文案组件当前使用英文内联文本，locale keys 已补齐，后续可接入 i18n。
+
+## Direct review fixes
+- StartupFailure now maps allowlisted status codes to localized copy and ignores arbitrary backend messages in both rendered UI and copied diagnostics.
+- The static `#app-loading` splash is removed when the failure view mounts.
+- Startup tests now assert exactly four readers and execute `SELECT 1` through the read pool.
+- The top-level runtime fallback prints only a stable message, not the raw error.
+- Startup failure styles use existing Papr theme tokens.
+- Verification: Rust startup 2/2, StartupFailure 2/2, TypeScript check, `cargo check -p papr`, and `git diff --check` passed.

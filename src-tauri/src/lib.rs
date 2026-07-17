@@ -303,7 +303,9 @@ pub fn run() {
             page_view::close_page_view,
         ])
         .run(tauri::generate_context!());
-    if let Err(error) = result { eprintln!("Papr runtime error: {error}"); }
+    if result.is_err() {
+        eprintln!("Papr runtime failed; see the local application log.");
+    }
 }
 
 

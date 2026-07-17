@@ -118,6 +118,11 @@ impl AppState {
     pub fn set_http(&self, client: Client) {
         *self.http.write().unwrap_or_else(|e| e.into_inner()) = client;
     }
+
+    #[cfg(test)]
+    pub fn reader_pool_len(&self) -> usize {
+        self.readers.len()
+    }
 }
 
 #[cfg(test)]
