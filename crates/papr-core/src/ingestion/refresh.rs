@@ -35,10 +35,19 @@ type MailboxPoll = (i64, Result<Vec<Vec<u8>>, String>);
 pub struct RefreshSummary {
     /// Number of newly inserted articles across all sources.
     pub new_articles: usize,
+    pub succeeded_sources: usize,
+    pub failed_sources: usize,
     /// `false` only when a `Due`-scoped run found nothing due and skipped the
     /// pipeline entirely. Lets the desktop scheduler keep idle ticks genuinely
     /// idle (no notifications / sync / tray refresh on an empty cycle).
     pub ran: bool,
+}
+
+#[derive(Default)]
+struct NewsletterPollSummary {
+    new_articles: usize,
+    succeeded_sources: usize,
+    failed_sources: usize,
 }
 
 /// Which feeds a refresh run should touch.
@@ -178,6 +187,8 @@ pub async fn refresh_core(
         on_event(RefreshProgress::Finished { new_articles: 0 });
         return Ok(RefreshSummary {
             new_articles: 0,
+            succeeded_sources: 0,
+            failed_sources: 0,
             ran: false,
         });
     }
@@ -199,8 +210,11 @@ pub async fn refresh_core(
     }
 
     let mut total_new = 0usize;
+    let mut succeeded_sources = 0usize;
+    let mut failed_sources = 0usize;
     while let Some(joined) = set.join_next().await {
         let Ok((feed_id, feed_url, outcome)) = joined else {
+            failed_sources += 1;
             continue;
         };
         let mut new_here = 0usize;
@@ -208,10 +222,12 @@ pub async fn refresh_core(
 
         match outcome {
             Outcome::NotModified => {
+                succeeded_sources += 1;
                 let conn = db.lock().await;
                 let _ = db::touch_feed(&conn, feed_id);
             }
             Outcome::Failed(e) => {
+                failed_sources += 1;
                 let conn = db.lock().await;
                 let _ = db::set_feed_error(&conn, feed_id, &e);
                 error = Some(e);
@@ -221,6 +237,7 @@ pub async fn refresh_core(
                 etag,
                 last_modified,
             } => {
+                succeeded_sources += 1;
                 new_here +=
                     upsert_articles(db, feed_id, &parsed.articles, dedup, &rules, "rss").await;
                 let conn = db.lock().await;
@@ -257,7 +274,10 @@ pub async fn refresh_core(
 
     // Newsletter sources: poll each configured IMAP mailbox and ingest any new
     // messages as articles, alongside the RSS refresh above.
-    total_new += poll_newsletters(db, newsletters, dedup, &rules).await;
+    let newsletter_summary = poll_newsletters(db, newsletters, dedup, &rules).await;
+    total_new += newsletter_summary.new_articles;
+    succeeded_sources += newsletter_summary.succeeded_sources;
+    failed_sources += newsletter_summary.failed_sources;
 
     // Retention: drop old read articles when a finite window is configured. The
     // DELETE scans the whole table, so throttle it to once per day rather than
@@ -287,6 +307,8 @@ pub async fn refresh_core(
     });
     Ok(RefreshSummary {
         new_articles: total_new,
+        succeeded_sources,
+        failed_sources,
         ran: true,
     })
 }
@@ -302,9 +324,9 @@ async fn poll_newsletters(
     sources: Vec<(i64, newsletter::NewsletterConfig)>,
     dedup: bool,
     rules: &[crate::models::Rule],
-) -> usize {
+) -> NewsletterPollSummary {
     if sources.is_empty() {
-        return 0;
+        return NewsletterPollSummary::default();
     }
 
     // Poll the mailboxes concurrently — each IMAP fetch is slow and fully
@@ -346,13 +368,15 @@ async fn poll_newsletters(
         });
     }
 
-    let mut total_new = 0usize;
+    let mut summary = NewsletterPollSummary::default();
     while let Some(joined) = set.join_next().await {
         let Ok((feed_id, fetched)) = joined else {
+            summary.failed_sources += 1;
             continue;
         };
         match fetched {
             Ok(messages) => {
+                summary.succeeded_sources += 1;
                 // Parse the RFC822 bytes into articles *before* taking the DB
                 // lock — `email_to_article` sanitizes HTML and is CPU-bound, so
                 // doing it inside the locked scope would starve concurrent queries.
@@ -361,17 +385,18 @@ async fn poll_newsletters(
                     .filter_map(|raw| newsletter::email_to_article(raw))
                     .map(|p| p.article)
                     .collect();
-                total_new +=
+                summary.new_articles +=
                     upsert_articles(db, feed_id, &articles, dedup, rules, "newsletter").await;
                 let conn = db.lock().await;
                 let _ = db::touch_feed(&conn, feed_id);
             }
             Err(e) => {
+                summary.failed_sources += 1;
                 log::warn!("newsletter poll failed (feed {feed_id}): {e}");
                 let conn = db.lock().await;
                 let _ = db::set_feed_error(&conn, feed_id, &e);
             }
         }
     }
-    total_new
+    summary
 }
