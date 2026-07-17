@@ -315,7 +315,8 @@ pub async fn refresh_core(
 
 /// Poll every configured email-newsletter source over IMAP and ingest any new
 /// messages as articles. Runs as part of [`refresh_core`] so newsletters
-/// refresh on the same cadence as RSS feeds. Returns the new-article count.
+/// refresh on the same cadence as RSS feeds. Returns a [`NewsletterPollSummary`]
+/// containing new-article and succeeded/failed mailbox counts.
 ///
 /// A failure for one mailbox (bad credentials, server down) is recorded as the
 /// feed's `fetch_error` and does not abort the others.
@@ -399,4 +400,61 @@ async fn poll_newsletters(
         }
     }
     summary
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+    use crate::models::SourceType;
+    use std::path::PathBuf;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn fixture(body: &'static str, status: &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request).await;
+            let response = format!("HTTP/1.1 {status}\r\nContent-Type: application/rss+xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+        format!("http://{addr}")
+    }
+
+    fn temp_db() -> (rusqlite::Connection, PathBuf) {
+        let path = std::env::temp_dir().join(format!("papr-refresh-{}-{}.db", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let conn = db::open(&path).unwrap();
+        (conn, path)
+    }
+
+    #[tokio::test]
+    async fn refresh_counts_success_and_failure_sources() {
+        let rss = "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>Test</title><item><guid>stable-guid</guid><title>One</title><link>https://example.com/one</link><pubDate>Wed, 01 Jan 2020 00:00:00 GMT</pubDate></item></channel></rss>";
+        let success_url = fixture(rss, "200 OK").await;
+        let (conn, path) = temp_db();
+        db::insert_feed(&conn, &success_url, None, "ok", None, SourceType::Rss, None).unwrap();
+        db::insert_feed(&conn, "http://127.0.0.1:9/unreachable", None, "bad", None, SourceType::Rss, None).unwrap();
+        let db = Mutex::new(conn);
+        let summary = refresh_core(&db, &reqwest::Client::new(), RefreshScope::All, |_| {}).await.unwrap();
+        assert_eq!(summary.new_articles, 1);
+        assert_eq!(summary.succeeded_sources, 1);
+        assert_eq!(summary.failed_sources, 1);
+        assert!(summary.ran);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn due_empty_scope_does_not_run() {
+        let (conn, path) = temp_db();
+        let db = Mutex::new(conn);
+        let summary = refresh_core(&db, &reqwest::Client::new(), RefreshScope::Due, |_| {}).await.unwrap();
+        assert_eq!(summary.new_articles, 0);
+        assert_eq!(summary.succeeded_sources, 0);
+        assert_eq!(summary.failed_sources, 0);
+        assert!(!summary.ran);
+        let _ = std::fs::remove_file(path);
+    }
 }

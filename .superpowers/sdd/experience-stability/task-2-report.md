@@ -20,3 +20,10 @@ Counts are accumulated per source task and mailbox; article upsert failures do n
 
 ## Concerns
 No mock HTTP inline tests were added because refresh module currently has no test harness/helpers; hidden tests should exercise counters.
+
+## Fix verification (2026-07-17)
+- 先前报告的 0 tests 不满足规格；现已在 refresh 模块加入 2 个实际 tokio 测试：efresh_counts_success_and_failure_sources 与 due_empty_scope_does_not_run。
+- cargo test -p papr-core ingestion::refresh -- --nocapture：2 passed, 0 failed（217 filtered）。
+- cargo check -p papr-core：pass。
+- 成功/失败测试使用一次性本地 TcpListener RSS 2.0 fixture 与不可达本地端口，断言 new_articles=1、succeeded_sources=1、failed_sources=1、ran=true；Due 空集断言计数均为 0 且 ran=false。
+- poll_newsletters 文档已更新为返回 NewsletterPollSummary（含新文章及成功/失败邮箱计数）。
