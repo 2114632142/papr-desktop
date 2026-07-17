@@ -492,7 +492,7 @@
       "global": "Global",
       "commandPalette": "Command palette",
       "refreshAll": "Refresh all feeds",
-    "addFeed": "Add feed",
+      "addFeed": "Add feed",
       "openSettings": "Settings"
     },
     "notifications": {

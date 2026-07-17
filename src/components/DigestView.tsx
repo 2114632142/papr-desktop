@@ -82,7 +82,7 @@ function buildLocalDigest(
     md += `### ${feed}\n`;
     for (const a of list.slice(0, 3)) {
       const when = a.publishedAt ? ` · ${relTime(a.publishedAt)}` : "";
-      md += `- **${a.title}**${when} · [Read](papr://article/${a.id})\n`;
+      md += `- **${a.title}**${when} · [${labels.readArticle}](papr://article/${a.id})\n`;
     }
     if (list.length > 3) {
       md += `- _+${list.length - 3}_\n`;
@@ -94,7 +94,7 @@ function buildLocalDigest(
 
 interface Props { onOpenSettings: (section?: string) => void }
 
-export default function DigestView({ onOpenSettings = () => {} }: Partial<Props>) {
+export default function DigestView({ onOpenSettings }: Props) {
   const { t, i18n } = useTranslation();
   const openArticle = useUi((s) => s.openArticle);
   const day = todayKey();

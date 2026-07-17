@@ -3,7 +3,7 @@
 // data-density the rest of the app uses (applied on <html> like App.tsx).
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/app", () => ({
@@ -18,6 +18,7 @@ vi.mock("@tauri-apps/plugin-autostart", () => ({
 
 vi.mock("../api", () => ({
   listFeeds: vi.fn(async () => []),
+  getSetting: vi.fn(async () => null),
   listFolders: vi.fn(async () => []),
   setSetting: vi.fn(async () => {}),
   refreshTray: vi.fn(async () => {}),
@@ -91,6 +92,14 @@ beforeEach(() => {
 });
 
 describe("SettingsDialog live previews", () => {
+  it("exposes settings sections as semantic buttons", () => {
+    renderSettings("general");
+    const current = screen.getByRole("button", { name: /通用|General|一般/ });
+    expect(current.getAttribute("aria-current")).toBe("page");
+    fireEvent.click(screen.getByRole("button", { name: /阅读|Reading|読書/ }));
+    expect(screen.getByRole("button", { name: /阅读|Reading|読書/ }).getAttribute("aria-current")).toBe("page");
+  });
+
   it("keeps the density preview mounted under a changed data-density", () => {
     renderSettings("appearance");
 

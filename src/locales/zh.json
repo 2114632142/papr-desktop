@@ -492,7 +492,7 @@
       "global": "全局",
       "commandPalette": "命令面板",
       "refreshAll": "刷新所有订阅源",
-    "addFeed": "添加订阅源",
+      "addFeed": "添加订阅源",
       "openSettings": "设置"
     },
     "notifications": {
@@ -609,7 +609,7 @@
     "searchArticles": "搜索文章",
     "library": "资料库",
     "feeds": "订阅源",
-    "watchFeed": "????",
+    "watchFeed": "?????",
     "unwatchFeed": "????",
     "watchedBadge": "???",
     "toastWatched": "??? ? ?????",

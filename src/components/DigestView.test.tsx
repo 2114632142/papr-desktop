@@ -41,11 +41,11 @@ vi.mock("../i18n", () => ({
 
 import DigestView from "./DigestView";
 
-function renderDigest() {
+function renderDigest(onOpenSettings = vi.fn()) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <DigestView />
+      <DigestView onOpenSettings={onOpenSettings} />
     </QueryClientProvider>,
   );
 }
@@ -118,5 +118,13 @@ describe("DigestView", () => {
     renderDigest();
     await waitFor(() => expect(screen.getByText("digest.morning")).toBeTruthy());
     expect(screen.getByText("digest.evening")).toBeTruthy();
+  });
+
+  it("opens advanced settings through the owner callback", async () => {
+    getSetting.mockResolvedValue(null);
+    const onOpenSettings = vi.fn();
+    renderDigest(onOpenSettings);
+    fireEvent.click(await screen.findByText("digest.configureAi"));
+    expect(onOpenSettings).toHaveBeenCalledWith("advanced");
   });
 });
