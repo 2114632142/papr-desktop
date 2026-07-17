@@ -300,6 +300,23 @@ static MIGRATIONS: LazyLock<Migrations> = LazyLock::new(|| {
         // 'web'. NULL (the default) keeps today's behaviour — reader view,
         // honouring the global auto-extract preference.
         M::up("ALTER TABLE feeds ADD COLUMN open_mode TEXT;"),
+        // v20 — article priority buckets (0 must / 1 browse / 2 noise).
+        // Present in local DBs that ran the triage WIP; kept here so
+        // `to_latest` does not reject user_version=20/21 as "too far ahead"
+        // even when the product UI for priority is not on this branch.
+        M::up(
+            r#"
+            ALTER TABLE articles ADD COLUMN priority INTEGER NOT NULL DEFAULT 1;
+            CREATE INDEX idx_articles_priority ON articles(priority);
+            "#,
+        ),
+        // v21 — folder-scoped filter rules. Same compatibility reason as v20.
+        M::up(
+            r#"
+            ALTER TABLE rules ADD COLUMN folder_id INTEGER
+                REFERENCES folders(id) ON DELETE CASCADE;
+            "#,
+        ),
     ])
 });
 
