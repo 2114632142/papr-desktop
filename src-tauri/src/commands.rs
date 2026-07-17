@@ -348,7 +348,7 @@ pub async fn refresh_feeds(
     on_progress: Channel<RefreshProgress>,
     feed_id: Option<i64>,
     folder_id: Option<i64>,
-) -> AppResult<usize> {
+) -> AppResult<scheduler::RefreshRunResult> {
     // A single feed wins over a folder when both are passed; with neither, this
     // is the whole-library manual refresh.
     let scope = match (feed_id, folder_id) {

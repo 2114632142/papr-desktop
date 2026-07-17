@@ -205,3 +205,6 @@ export type RefreshProgress =
       data: { feedId: number; newArticles: number; error: string | null };
     }
   | { event: "finished"; data: { newArticles: number } };
+export type RefreshScope = { feedId?: number; folderId?: number };
+export interface RefreshRunResult { newArticles:number; succeededSources:number; failedSources:number; finishedAt:number }
+export interface RefreshEventPayload { result: RefreshRunResult|null; background:boolean; error:string|null }

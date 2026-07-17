@@ -13,6 +13,12 @@ use crate::state::AppState;
 use crate::{notify, sync, tray};
 use std::time::Duration;
 use tauri::{ipc::Channel, AppHandle, Emitter, Manager};
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all="camelCase")]
+pub struct RefreshRunResult { pub new_articles: usize, pub succeeded_sources: usize, pub failed_sources: usize, pub finished_at: i64 }
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all="camelCase")]
+pub struct RefreshEventPayload { pub result: Option<RefreshRunResult>, pub background: bool, pub error: Option<String> }
 
 // Re-exported so existing callers (`commands`, `tray`) keep referring to
 // `scheduler::RefreshScope` / `scheduler::NEWSLETTER_POLL_TIMEOUT_SECS`.
@@ -27,7 +33,7 @@ pub async fn refresh_all(
     progress: Option<Channel<RefreshProgress>>,
     wait_if_busy: bool,
     scope: RefreshScope,
-) -> AppResult<usize> {
+) -> AppResult<RefreshRunResult> {
     let state = app.state::<AppState>();
 
     // Only one refresh at a time: the manual command and the periodic scheduler
@@ -45,7 +51,7 @@ pub async fn refresh_all(
                     let _ = p.send(RefreshProgress::Started { total: 0 });
                     let _ = p.send(RefreshProgress::Finished { new_articles: 0 });
                 }
-                return Ok(0);
+                return Ok(RefreshRunResult {new_articles:0,succeeded_sources:0,failed_sources:0,finished_at: chrono::Utc::now().timestamp_millis()});
             }
         }
     };
@@ -61,10 +67,12 @@ pub async fn refresh_all(
     // Background scheduler with nothing due this cycle: bow out before the
     // heavier tail (sync, notifications, tray) so an idle tick is genuinely idle.
     if !summary.ran {
-        return Ok(0);
+        return Ok(RefreshRunResult {new_articles:0,succeeded_sources:0,failed_sources:0,finished_at: chrono::Utc::now().timestamp_millis()});
     }
 
-    let total_new = summary.new_articles;
+    let result = RefreshRunResult { new_articles: summary.new_articles, succeeded_sources: summary.succeeded_sources, failed_sources: summary.failed_sources, finished_at: chrono::Utc::now().timestamp_millis() };
+    let total_new = result.new_articles;
+    let _ = app.emit("refresh-status", RefreshEventPayload { result: Some(result.clone()), background: progress.is_none(), error: None });
     let _ = app.emit("feeds-updated", total_new);
 
     notify::notify_new_articles(app, total_new).await;
@@ -82,7 +90,7 @@ pub async fn refresh_all(
 
     notify::update_badge(app).await;
     tray::refresh(app).await;
-    Ok(total_new)
+    Ok(result)
 }
 
 /// How often the background loop wakes to look for *due* feeds. Each tick is a

@@ -1,0 +1,2 @@
+import type { RefreshStatus as Status } from "../hooks/useRefreshController";
+export default function RefreshStatus({status,onRetry}:{status:Status;onRetry:()=>void}){ if(status.kind==="idle"||status.kind==="running") return null; if(status.kind==="error") return <span role="status">{status.message} <button onClick={onRetry}>Retry</button></span>; return <span role="status">Success {status.newArticles} / Failed {status.failedSources}</span>; }

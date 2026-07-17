@@ -84,10 +84,10 @@ export const setFeedWatched = (id: number, watched: boolean) =>
 export function refreshFeeds(
   onProgress?: (p: RefreshProgress) => void,
   scope?: { feedId?: number; folderId?: number },
-): Promise<number> {
+): Promise<import("./types").RefreshRunResult> {
   const channel = new Channel<RefreshProgress>();
   if (onProgress) channel.onmessage = onProgress;
-  return invoke<number>("refresh_feeds", {
+  return invoke<import("./types").RefreshRunResult>("refresh_feeds", {
     onProgress: channel,
     feedId: scope?.feedId ?? null,
     folderId: scope?.folderId ?? null,
