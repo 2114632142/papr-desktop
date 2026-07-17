@@ -612,7 +612,7 @@
     "watchFeed": "Watch feed",
     "unwatchFeed": "Unwatch feed",
     "watchedBadge": "Watched",
-    "toastWatched": "Feed watched ? refreshes sooner",
+    "toastWatched": "Feed watched — refreshes sooner",
     "toastUnwatched": "Feed unwatched",
     "addFeed": "Add feed",
     "emptyHint": "No feeds yet. Click + to add one.",
