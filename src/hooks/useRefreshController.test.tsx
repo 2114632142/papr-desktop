@@ -1,9 +1,20 @@
-import { renderHook, act, waitFor } from "@testing-library/react";
-import { vi, describe, it, expect } from "vitest";
+﻿import { renderHook, act, waitFor } from "@testing-library/react";
+import { vi, describe, it, expect, beforeEach } from "vitest";
 import { useRefreshController } from "./useRefreshController";
 import * as api from "../api";
 vi.mock("../api",()=>({refreshFeeds:vi.fn()}));
-vi.mock("@tauri-apps/api/event",()=>({listen:vi.fn(()=>Promise.resolve(()=>{}))}));
+const {listenMock}=vi.hoisted(()=>({listenMock:vi.fn()})); vi.mock("@tauri-apps/api/event",()=>({listen:listenMock}));
+let eventHandler:any; let resolveListen:any;
+beforeEach(()=>{vi.clearAllMocks(); eventHandler=undefined; resolveListen=undefined; listenMock.mockImplementation((_n:string, h:any)=>{eventHandler=h; return new Promise(r=>resolveListen=r)});});
+const ok={newArticles:1,succeededSources:2,failedSources:0,finishedAt:100};
 describe("useRefreshController",()=>{
- it("single-flights and retries failed scope",async()=>{const fn=vi.mocked(api.refreshFeeds); let resolve!:any; fn.mockReturnValueOnce(new Promise(r=>resolve=r)); const onFetched=vi.fn(); const {result}=renderHook(()=>useRefreshController(onFetched)); act(()=>{result.current.refresh({feedId:2}); result.current.refresh({feedId:2});}); expect(fn).toHaveBeenCalledTimes(1); resolve({newArticles:1,succeededSources:2,failedSources:0,finishedAt:100}); await waitFor(()=>expect(result.current.status.kind).toBe("success")); fn.mockRejectedValueOnce(new Error("offline")); act(()=>result.current.refresh({folderId:3})); await waitFor(()=>expect(result.current.status.kind).toBe("error")); fn.mockResolvedValueOnce({newArticles:0,succeededSources:3,failedSources:0,finishedAt:101}); act(()=>result.current.retry()); await waitFor(()=>expect(result.current.status.kind).toBe("success")); expect(fn).toHaveBeenCalledTimes(3); });
+ it("pending single-flight",()=>{const fn=vi.mocked(api.refreshFeeds); fn.mockReturnValue(new Promise(()=>{})); const {result}=renderHook(()=>useRefreshController(vi.fn())); act(()=>{result.current.refresh({feedId:2}); result.current.refresh({feedId:3});}); expect(fn).toHaveBeenCalledTimes(1); expect(fn).toHaveBeenCalledWith(undefined,{feedId:2});});
+ it("reject preserves scope and retries same scope",async()=>{const fn=vi.mocked(api.refreshFeeds); fn.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(ok); const {result}=renderHook(()=>useRefreshController(vi.fn())); act(()=>result.current.refresh({folderId:3})); await waitFor(()=>expect(result.current.status.kind).toBe("error")); act(()=>result.current.retry()); await waitFor(()=>expect(result.current.status.kind).toBe("success")); expect(fn).toHaveBeenNthCalledWith(2,undefined,{folderId:3});});
+ it("manual success calls result and onFetched",async()=>{const fn=vi.mocked(api.refreshFeeds); fn.mockResolvedValue(ok); const fetched=vi.fn(); const {result}=renderHook(()=>useRefreshController(fetched)); act(()=>result.current.refresh()); await waitFor(()=>expect(result.current.status.kind).toBe("success")); expect(result.current.status).toMatchObject(ok); expect(fetched).toHaveBeenCalledTimes(1);});
+ it("ignores background=false",()=>{const {result}=renderHook(()=>useRefreshController(vi.fn())); act(()=>eventHandler?.({payload:{background:false,result:ok,error:null}})); expect(result.current.status.kind).toBe("idle");});
+ it("deduplicates duplicate background error",()=>{const {result}=renderHook(()=>useRefreshController(vi.fn())); const p={background:true,result:null,error:"refresh_failed"}; act(()=>{eventHandler({payload:p});eventHandler({payload:p});}); expect(result.current.status).toEqual({kind:"error",message:"refreshFailed"});});
+ it("background success resets error dedup",()=>{const {result}=renderHook(()=>useRefreshController(vi.fn())); const err={background:true,result:null,error:"refresh_failed"}; act(()=>eventHandler({payload:err})); act(()=>eventHandler({payload:{background:true,result:ok,error:null}})); act(()=>eventHandler({payload:err})); expect(result.current.status.kind).toBe("error");});
+ it("unmount before listen resolves immediately unlistens",async()=>{const unlisten=vi.fn(); const {unmount}=renderHook(()=>useRefreshController(vi.fn())); unmount(); resolveListen?.(unlisten); await Promise.resolve(); expect(unlisten).toHaveBeenCalledTimes(1);});
 });
+
+

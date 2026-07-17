@@ -15,3 +15,12 @@
 
 ## Concerns
 - 事件 toast 去重依赖调用方状态 effect；当前测试覆盖 hook 单飞/失败重试及组件可访问性，未覆盖完整 App 渲染。
+
+## Final verification (17cac0d Task3 fix)
+- `pnpm exec vitest run src/hooks/useRefreshController.test.tsx src/components/RefreshStatus.test.tsx`: 2 files, 9 tests passed.
+- `pnpm exec vitest run src/components/DigestView.test.tsx src/components/SettingsDialog.test.tsx`: 2 files, 7 tests passed.
+- `pnpm exec tsc --noEmit`: passed.
+- `cargo check`: passed.
+- `git diff --check`: passed.
+- App error toast translates i18n keys via `t(refreshStatus.message)`; locale diff restored to minimal UTF-8 keys with no `?` placeholders.
+- Hook tests independently cover single-flight, scoped retry, manual success, background filtering/dedup/reset, and unmount cleanup; component tests independently cover success metadata and retry click.

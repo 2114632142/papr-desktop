@@ -310,7 +310,7 @@ export default function App() {
     if (refreshStatus.kind === "success") {
       showToast(refreshStatus.newArticles > 0 ? t("app.foundNew", { count: refreshStatus.newArticles }) : t("app.upToDate"));
     } else if (refreshStatus.kind === "error") {
-      showToast(refreshStatus.message);
+      showToast(t(refreshStatus.message));
     }
   }, [refreshStatus, showToast, t]);
   /* Keep the old action name for command and sidebar callers. */
