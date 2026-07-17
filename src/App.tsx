@@ -534,7 +534,7 @@ export default function App() {
           />
           <ArticleList onToast={showToast} />
           {view === "digest" ? (
-            <DigestView />
+            <DigestView onOpenSettings={openSettings} />
           ) : (
             <Reader onToast={showToast} />
           )}

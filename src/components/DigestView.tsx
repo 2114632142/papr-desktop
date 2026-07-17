@@ -61,6 +61,7 @@ function buildLocalDigest(
   labels: {
     title: string;
     covering: (stats: { sources: number; articles: number; unread: number }) => string;
+    readArticle: string;
   },
 ): string {
   if (items.length === 0) return "";
@@ -91,7 +92,9 @@ function buildLocalDigest(
   return md;
 }
 
-export default function DigestView() {
+interface Props { onOpenSettings: (section?: string) => void }
+
+export default function DigestView({ onOpenSettings = () => {} }: Partial<Props>) {
   const { t, i18n } = useTranslation();
   const openArticle = useUi((s) => s.openArticle);
   const day = todayKey();
@@ -155,6 +158,7 @@ export default function DigestView() {
     return buildLocalDigest(candidates.data ?? [], dayLabel, {
       title: t("digest.title"),
       covering: (stats) => t("digest.localCovering", stats),
+      readArticle: t("digest.readArticle"),
     });
   }, [candidates.data, dayLabel, t]);
 
@@ -336,13 +340,7 @@ export default function DigestView() {
     }
   }, [markdown, t]);
 
-  const openSettingsAi = useCallback(() => {
-    // Settings is owned by App; fire a lightweight custom event rather than
-    // threading a callback through every intermediate. App listens once.
-    window.dispatchEvent(
-      new CustomEvent("papr:open-settings", { detail: { section: "advanced" } }),
-    );
-  }, []);
+  const openSettingsAi = useCallback(() => onOpenSettings("advanced"), [onOpenSettings]);
 
   // Click handler for rendered markdown: `papr://article/{id}` opens in-app;
   // everything else is ignored here (external links are rare in the digest).

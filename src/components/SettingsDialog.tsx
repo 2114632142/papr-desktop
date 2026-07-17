@@ -118,16 +118,18 @@ export default function SettingsDialog({
             <span className="badge">{modCombo(",")}</span>
           </div>
           {SECTIONS.map((s) => (
-            <div
+            <button
+              type="button"
               key={s.id}
               className={`settings-nav-item ${section === s.id ? "active" : ""}`}
+              aria-current={section === s.id ? "page" : undefined}
               onClick={() => setSection(s.id)}
             >
               <span className="nav-ico">
                 <Icon name={s.icon} size={15} />
               </span>
               {t(s.labelKey)}
-            </div>
+            </button>
           ))}
           <div className="settings-nav-spacer" />
           <div className="settings-version">
