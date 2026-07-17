@@ -12,6 +12,8 @@ import Icon, { type IconName } from "./Icon";
 import ContextMenu, { type MenuEntry } from "./ContextMenu";
 import FeedAvatar from "./FeedAvatar";
 import PromptDialog from "./PromptDialog";
+import RefreshStatus from "./RefreshStatus";
+import type { RefreshStatus as RefreshState } from "../hooks/useRefreshController";
 
 interface Props {
   onAddFeed: () => void;
@@ -23,6 +25,8 @@ interface Props {
    *  pass `{ feedId }` or `{ folderId }` for the per-source context menus. */
   onRefresh: (scope?: { feedId?: number; folderId?: number }) => void;
   refreshing: boolean;
+  refreshStatus: RefreshState;
+  onRetryRefresh: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -87,7 +91,7 @@ export default function Sidebar({
   onOpenSettings,
   onSearchClick,
   onRefresh,
-  refreshing,
+  refreshing, refreshStatus, onRetryRefresh,
   onToast,
 }: Props) {
   const { t } = useTranslation();
@@ -854,6 +858,7 @@ export default function Sidebar({
         >
           <Icon name="plus" size={14} />
         </button>
+        <RefreshStatus status={refreshStatus} onRetry={onRetryRefresh} />
         <button
           title={t("sidebar.refreshAll")}
           aria-label={t("sidebar.refreshAll")}

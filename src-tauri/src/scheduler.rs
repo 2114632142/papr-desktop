@@ -57,12 +57,20 @@ pub async fn refresh_all(
     };
 
     let client = state.http();
-    let summary = refresh::refresh_core(&state.db, &client, scope, |event| {
+    let summary = match refresh::refresh_core(&state.db, &client, scope, |event| {
         if let Some(p) = &progress {
             let _ = p.send(event);
         }
-    })
-    .await?;
+    }).await {
+        Ok(summary) => summary,
+        Err(e) => {
+            log::warn!("refresh failed: {e}");
+            if progress.is_none() {
+                let _ = app.emit("refresh-status", RefreshEventPayload { result: None, background: true, error: Some("refresh_failed".to_string()) });
+            }
+            return Err(e.into());
+        }
+    };
 
     // Background scheduler with nothing due this cycle: bow out before the
     // heavier tail (sync, notifications, tray) so an idle tick is genuinely idle.

@@ -10,9 +10,11 @@ export default defineConfig({
       "extension/test/**/*.test.{js,ts}",
       "src/lib/**/*.test.ts",
       "src/components/**/*.test.tsx",
+      "src/hooks/**/*.test.tsx",
     ],
     environmentMatchGlobs: [
       ["src/components/**/*.test.tsx", "jsdom"],
+      ["src/hooks/**/*.test.tsx", "jsdom"],
       ["**/*", "node"],
     ],
   },

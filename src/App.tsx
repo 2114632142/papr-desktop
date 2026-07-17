@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
@@ -25,6 +25,7 @@ import ExploreDialog from "./components/ExploreDialog";
 import PromptDialog from "./components/PromptDialog";
 import PlayerBar from "./components/PlayerBar";
 import ResizeHandle from "./components/ResizeHandle";
+import { useRefreshController } from "./hooks/useRefreshController";
 import Icon from "./components/Icon";
 import { PANEL_BOUNDS } from "./store";
 
@@ -101,7 +102,6 @@ export default function App() {
 
   const activeToast = useToasts((s) => s.current);
   const dismissToast = useToasts((s) => s.dismiss);
-  const [refreshing, setRefreshing] = useState(false);
   const [cpOpen, setCpOpen] = useState(false);
   const [settings, setSettings] = useState<{ open: boolean; section?: string }>({
     open: false,
@@ -303,11 +303,18 @@ export default function App() {
   // refresh, a toast). A setState updater must stay pure; React invokes it
   // twice under StrictMode, which previously fired the refresh twice in dev.
   // `refreshing` state is kept purely to drive the sidebar spinner.
-  const refreshingRef = useRef(false);
-  const doRefresh = useCallback((scope?: { feedId?: number; folderId?: number }) => {
-    if (refreshingRef.current) return;
-    refreshingRef.current = true;
-    setRefreshing(true);
+  const { refreshing, status: refreshStatus, refresh: doRefresh, retry: retryRefresh } = useRefreshController(useCallback(() => {
+    actions.refreshAfterFetch();
+  }, [actions]));
+  useEffect(() => {
+    if (refreshStatus.kind === "success") {
+      showToast(refreshStatus.newArticles > 0 ? t("app.foundNew", { count: refreshStatus.newArticles }) : t("app.upToDate"));
+    } else if (refreshStatus.kind === "error") {
+      showToast(refreshStatus.message);
+    }
+  }, [refreshStatus, showToast, t]);
+  /* Keep the old action name for command and sidebar callers. */
+  const doRefreshWithToast = useCallback((scope?: { feedId?: number; folderId?: number }) => {
     showToast(
       scope?.feedId != null
         ? t("app.refreshingFeed")
@@ -315,21 +322,8 @@ export default function App() {
           ? t("app.refreshingFolder")
           : t("app.refreshing"),
     );
-    api
-      .refreshFeeds(undefined, scope)
-      .then((n) => {
-        // Refresh only the caches a feed fetch can actually change — a bare
-        // `invalidateQueries()` would also refetch unrelated queries (rules,
-        // FreshRSS status, the open feed-discovery search).
-        actions.refreshAfterFetch();
-        showToast(n > 0 ? t("app.foundNew", { count: n }) : t("app.upToDate"));
-      })
-      .catch(reportError)
-      .finally(() => {
-        refreshingRef.current = false;
-        setRefreshing(false);
-      });
-  }, [actions, showToast, t]);
+    doRefresh(scope);
+  }, [doRefresh, showToast, t]);
 
   const markAllRead = useCallback(async () => {
     try {
@@ -359,7 +353,7 @@ export default function App() {
         if (useUi.getState().selectedArticleId != null)
           useUi.getState().setAiOpen(!useUi.getState().aiOpen);
         break;
-      case "refresh": doRefresh(); break;
+      case "refresh": doRefreshWithToast(); break;
       case "add-feed": setAddFeed(true); break;
       case "new-folder": setNewFolder(true); break;
       case "opml": openSettings("subscriptions"); break;
@@ -428,7 +422,7 @@ export default function App() {
       }
       if (mod && e.key.toLowerCase() === "r") {
         e.preventDefault();
-        doRefresh();
+        doRefreshWithToast();
         return;
       }
       if (mod) return;
@@ -517,7 +511,7 @@ export default function App() {
     // `cpOpen` is intentionally absent — the handler only ever calls
     // setCpOpen (a functional update), so it doesn't depend on the value;
     // listing it would needlessly re-bind the listener on every ⌘K.
-  }, [qc, actions, doRefresh, markAllRead, showToast, t]);
+  }, [qc, actions, doRefreshWithToast, markAllRead, showToast, t]);
 
   return (
     <>
@@ -528,8 +522,10 @@ export default function App() {
             onExplore={() => setExplore(true)}
             onOpenSettings={openSettings}
             onSearchClick={() => setCpOpen(true)}
-            onRefresh={doRefresh}
+            onRefresh={doRefreshWithToast}
             refreshing={refreshing}
+            refreshStatus={refreshStatus}
+            onRetryRefresh={retryRefresh}
             onToast={showToast}
           />
           <ArticleList onToast={showToast} />
