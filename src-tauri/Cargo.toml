@@ -92,6 +92,9 @@ anyhow = "1"
 thiserror = "2"
 log = "0.4"
 
+[dev-dependencies]
+tempfile = "3.27.0"
+
 # macOS-only: used in setup() to turn off the WKWebview's opaque white backing
 # (wry only does this under its `transparent` feature, which we don't enable),
 # so a live window resize stops flashing white. Versions track what tauri/wry

@@ -17,6 +17,10 @@ use crate::state::AppState;
 use crate::translate;
 use serde::{Deserialize, Serialize};
 use tauri::{ipc::Channel, AppHandle, Emitter, Manager, State};
+use crate::startup::{StartupStatus, StartupStatusState};
+
+#[tauri::command]
+pub fn startup_status(state: State<'_, StartupStatusState>) -> StartupStatus { state.0.clone() }
 use tokio_util::sync::CancellationToken;
 use url::Url;
 

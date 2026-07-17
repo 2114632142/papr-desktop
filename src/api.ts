@@ -2,6 +2,8 @@
 
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { imageBytes, type ImageBytesResponse } from "./lib/imageBytes";
+export interface StartupStatus { ready: boolean; code: string | null; message: string | null }
+export const startupStatus = () => invoke<StartupStatus>("startup_status");
 import type {
   AiEvent,
   ArticleDetail,

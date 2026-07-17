@@ -22,6 +22,7 @@
     "body": "应用遇到意外错误。",
     "reload": "重新加载"
   },
+  "startupFailure": { "title": "Papr 无法启动", "body": "Papr 无法打开本地数据库。", "retry": "重试", "copy": "复制诊断", "copied": "诊断信息已复制", "copyFailed": "复制诊断信息失败", "unknown": "未知启动错误" },
   "tagPicker": {
     "title": "为这篇文章打标签",
     "empty": "还没有标签——在下方新建一个。",

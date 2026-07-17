@@ -3,6 +3,8 @@ import ReactDOM from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "./i18n";
 import App from "./App";
+import { startupStatus } from "./api";
+import { StartupFailure } from "./components/StartupFailure";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { isMac } from "./lib/platform";
 // Bundle the three UI / reader fonts so Windows and Linux render with the
@@ -37,12 +39,18 @@ const queryClient = new QueryClient({
   },
 });
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
+export function StartupGate({ status, children }: { status: { ready: boolean; code: string | null; message: string | null }; children: React.ReactNode }) {
+  return status.ready ? <QueryClientProvider client={queryClient}>{children}</QueryClientProvider> : <StartupFailure status={status} />;
+}
+async function bootstrap() {
+ const status = await startupStatus().catch(() => ({ready:false,code:"database_unavailable",message:"Database could not be opened"}));
+ root.render(
   <React.StrictMode>
     <ErrorBoundary>
-      <QueryClientProvider client={queryClient}>
-        <App />
-      </QueryClientProvider>
+      <StartupGate status={status}><App /></StartupGate>
     </ErrorBoundary>
   </React.StrictMode>,
-);
+ );
+}
+void bootstrap();

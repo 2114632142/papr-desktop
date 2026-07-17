@@ -16,12 +16,12 @@ mod page_view;
 // top of `papr_core::ingestion`. Was `ingestion::scheduler` before the split.
 mod scheduler;
 mod state;
+mod startup;
 mod translate;
 mod tray;
 
 use ingestion::discovery::{self, DeepLink};
 use state::AppState;
-use std::fs;
 use tauri::{Emitter, Manager};
 
 /// Handle every URL delivered through the `papr://` deep-link scheme. A
@@ -53,7 +53,6 @@ fn handle_deep_links(app: &tauri::AppHandle, urls: &[String]) {
 }
 
 /// Number of read-only connections in the UI query pool.
-const READ_POOL_SIZE: usize = 4;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -77,39 +76,36 @@ pub fn run() {
             .plugin(tauri_plugin_process::init());
     }
 
-    builder
+    let result = builder
         .setup(|app| {
             // â”€â”€ Database â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-            let data_dir = app.path().app_data_dir().expect("resolve app data dir");
-            fs::create_dir_all(&data_dir).ok();
+            let data_dir = match app.path().app_data_dir() {
+                Ok(path) => path,
+                Err(error) => { let status = startup::StartupStatus { ready: false, code: Some("database_unavailable".into()), message: Some("Database could not be opened".into()) }; log::error!("startup path resolution failed: {error}"); app.manage(startup::StartupStatusState(status)); return Ok(()); }
+            };
             let db_path = data_dir.join("papr.db");
-            let conn = db::open(&db_path).expect("open database");
+            let (app_state, metadata) = match startup::initialize_database_with_metadata(&data_dir) {
+                Ok(value) => value,
+                Err(error) => { log::error!("database startup failed: {error}"); app.manage(startup::StartupStatusState(startup::StartupStatus { ready: false, code: Some("database_unavailable".into()), message: Some("Database could not be opened".into()) })); return Ok(()); }
+            };
+            let lang = metadata.lang;
+            let unread = metadata.unread;
+            let latest_fetch = metadata.latest_fetch;
+            let palette = metadata.palette;
+            let mode = metadata.mode;
+            let theme = metadata.theme;
+            let dark_shade = metadata.dark_shade;
             // A small pool of read-only connections for UI queries â€” under WAL
             // they run concurrently with the writer, so the interface stays
             // responsive while a background refresh is writing.
-            let readers: Vec<_> = (0..READ_POOL_SIZE)
-                .map(|_| db::open_reader(&db_path).expect("open reader connection"))
-                .collect();
-            // The HTTP client honours the persisted proxy / timeout settings.
-            let http = ingestion::fetch::build_client_from_settings(&conn);
             // Snapshot the state the tray menu needs (read before the
             // connection moves behind the async mutex).
-            let lang = db::get_setting(&conn, "language")
-                .ok()
-                .flatten()
-                .unwrap_or_default();
-            let unread = db::count_unread(&conn).unwrap_or(0);
-            let latest_fetch = db::latest_fetch(&conn).ok().flatten();
             // The persisted appearance (palette + mode), mirrored from the
             // frontend store. Used just below to paint the native window in the
             // matching colour before the webview's first frame. `theme` is the
             // legacy pre-6-theme key, kept for installs that predate the split.
-            let palette = db::get_setting(&conn, "palette").ok().flatten();
-            let mode = db::get_setting(&conn, "mode").ok().flatten();
-            let theme = db::get_setting(&conn, "theme").ok().flatten();
-            let dark_shade = db::get_setting(&conn, "dark_shade").ok().flatten();
-
-            app.manage(AppState::new(conn, readers, http));
+            app.manage(app_state);
+            app.manage(startup::StartupStatusState(startup::StartupStatus { ready: true, code: None, message: None }));
 
             // â”€â”€ papr:// deep links (feature F6) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
             // Registered after `app.manage` so the handler can always reach
@@ -230,6 +226,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::startup_status,
             commands::list_folders,
             commands::create_folder,
             commands::rename_folder,
@@ -305,8 +302,8 @@ pub fn run() {
             page_view::set_page_view_visible,
             page_view::close_page_view,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Papr");
+        .run(tauri::generate_context!());
+    if let Err(error) = result { eprintln!("Papr runtime error: {error}"); }
 }
 
 
