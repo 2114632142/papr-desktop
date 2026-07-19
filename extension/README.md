@@ -4,6 +4,18 @@ A dependency-free Manifest V3 extension that detects RSS / Atom / JSON feeds on
 the page you are viewing and subscribes to them in the **Papr** desktop app
 with one click.
 
+## Store status (v0.15)
+
+**Not published** to the Chrome Web Store or Firefox Add-ons yet. For this
+release, install from source (load unpacked / temporary add-on) as described
+below. When store listings go live, this section will link to them.
+
+| Channel | Status |
+| --- | --- |
+| Chrome / Edge / Brave | Unpacked / sideload only |
+| Firefox | Temporary add-on only |
+| Desktop deep link | Works once Papr has been launched at least once (`papr://subscribe?url=…`) |
+
 ## What it does
 
 - Scans every page for `<link rel="alternate" type="application/rss+xml |

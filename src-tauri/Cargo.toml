@@ -2,7 +2,7 @@
 name = "papr"
 version = "0.15.0"
 description = "Papr — a modern RSS reader"
-authors = ["you"]
+authors = ["l0ng-ai"]
 edition = "2021"
 # Disable binary auto-discovery so Cargo does not also infer a `papr` binary
 # from `src/main.rs` (package-named) alongside the explicit `papr-desktop`
