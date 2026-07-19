@@ -116,12 +116,18 @@ impl AiConfig {
         let api_key = api_key
             .map(|k| k.trim().to_string())
             .filter(|k| !k.is_empty())
-            .ok_or_else(|| AppError::code("noAiKey"))?;
+            .unwrap_or_default();
         let provider = match provider.as_deref() {
             Some("openai") => Provider::OpenAi,
             Some("deepseek") => Provider::DeepSeek,
             _ => Provider::Anthropic,
         };
+        // Anthropic always needs a real key. OpenAI-compatible endpoints (incl.
+        // local proxies on Base URL) often accept no auth — allow an empty key
+        // and fail later only if the server rejects the request.
+        if api_key.is_empty() && !provider.is_openai_compatible() {
+            return Err(AppError::code("noAiKey"));
+        }
         // Likewise trim the model name — it is JSON-serialised into the
         // request body, and a stray space/newline yields a "model not found".
         let model = model
@@ -149,6 +155,249 @@ impl AiConfig {
     pub fn model(&self) -> &str {
         &self.model
     }
+
+    /// Whether this config speaks the OpenAI chat-completions wire format
+    /// (including DeepSeek and any OpenAI-compatible Base URL).
+    pub fn is_openai_compatible(&self) -> bool {
+        self.provider.is_openai_compatible()
+    }
+
+    /// Resolved API root (no trailing slash).
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+}
+
+/// Resolve provider + base URL the same way [`AiConfig::new`] does, but allow a
+/// missing/blank API key (local OpenAI-compatible proxies often need none).
+/// Used only for `GET /models` discovery.
+fn resolve_openai_endpoint(
+    provider: Option<&str>,
+    api_key: Option<&str>,
+    base_url: Option<&str>,
+) -> AppResult<(String, String)> {
+    let provider = match provider {
+        Some("deepseek") => Provider::DeepSeek,
+        Some("openai") | None => Provider::OpenAi,
+        Some("anthropic") => {
+            return Err(AppError::other(
+                "Anthropic does not expose an OpenAI-style /models list. \
+                 Switch provider to OpenAI (compatible) or enter the model id manually.",
+            ));
+        }
+        Some(other) => {
+            return Err(AppError::other(format!("unknown AI provider: {other}")));
+        }
+    };
+    let key = api_key.map(str::trim).unwrap_or("").to_string();
+    let url = base_url
+        .map(|u| u.trim().trim_end_matches('/').to_string())
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| provider.default_base_url().to_string());
+    Ok((key, url))
+}
+
+/// Successful model discovery: ids plus the API root that actually answered
+/// (often the typed Base URL with `/v1` appended).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedModels {
+    pub models: Vec<String>,
+    /// Base URL root for subsequent chat calls (no trailing slash). When the
+    /// user typed `http://host:port` but models live at `.../v1/models`, this
+    /// is `http://host:port/v1` so chat and listing stay consistent.
+    pub resolved_base_url: String,
+}
+
+/// Candidate `GET …/models` URLs for a configured root.
+///
+/// Gateways vary: some want `{base}/models`, some `{base}/v1/models`, some
+/// `{base}/openai/v1/models`. We try a small ordered set and keep the first
+/// that returns a parseable list.
+fn models_url_candidates(root: &str) -> Vec<(String, String)> {
+    // (request_url, resolved_base_for_chat)
+    let root = root.trim().trim_end_matches('/');
+    let mut out: Vec<(String, String)> = Vec::new();
+    let push = |out: &mut Vec<(String, String)>, req: String, base: String| {
+        if !out.iter().any(|(u, _)| u == &req) {
+            out.push((req, base));
+        }
+    };
+
+    // As written by the user (official OpenAI: already ends with /v1).
+    push(
+        &mut out,
+        format!("{root}/models"),
+        root.to_string(),
+    );
+
+    // Missing `/v1` is the most common local-proxy misconfiguration
+    // (nginx at :8317, API under /v1).
+    if !root.ends_with("/v1") {
+        push(
+            &mut out,
+            format!("{root}/v1/models"),
+            format!("{root}/v1"),
+        );
+    }
+
+    // Some reverse proxies mount the OpenAI surface under /openai/v1.
+    if !root.contains("/openai/v1") {
+        push(
+            &mut out,
+            format!("{root}/openai/v1/models"),
+            format!("{root}/openai/v1"),
+        );
+    }
+
+    // If the user already pointed at .../v1, also try the parent /models
+    // (unusual but cheap).
+    if let Some(parent) = root.strip_suffix("/v1") {
+        if !parent.is_empty() {
+            push(
+                &mut out,
+                format!("{parent}/models"),
+                parent.to_string(),
+            );
+        }
+    }
+
+    out
+}
+
+/// List model ids from an OpenAI-compatible models endpoint.
+///
+/// Tries several path variants (`/models`, `/v1/models`, …) and, on 401/403,
+/// retries without the API key (local proxies often reject placeholder keys).
+pub async fn list_models(
+    client: &Client,
+    provider: Option<&str>,
+    api_key: Option<&str>,
+    base_url: Option<&str>,
+) -> AppResult<ListedModels> {
+    let (key, root) = resolve_openai_endpoint(provider, api_key, base_url)?;
+    let candidates = models_url_candidates(&root);
+    let mut last_err: Option<AppError> = None;
+    let mut tried: Vec<String> = Vec::new();
+
+    for (url, resolved_base) in candidates {
+        tried.push(url.clone());
+        // Attempt with key (if any), then without on auth failure.
+        let auth_modes: Vec<Option<&str>> = if key.is_empty() {
+            vec![None]
+        } else {
+            vec![Some(key.as_str()), None]
+        };
+
+        for auth in auth_modes {
+            match fetch_models_once(client, &url, auth).await {
+                Ok(models) => {
+                    log::info!(
+                        "AI models: listed {} models from {url} (base={resolved_base})",
+                        models.len()
+                    );
+                    return Ok(ListedModels {
+                        models,
+                        resolved_base_url: resolved_base,
+                    });
+                }
+                Err(e) if auth.is_some() && is_auth_error(&e) => {
+                    log::info!("AI models: auth rejected at {url}, retrying without key");
+                    last_err = Some(e);
+                    continue;
+                }
+                Err(e) if is_not_found(&e) => {
+                    log::debug!("AI models: 404 at {url}");
+                    last_err = Some(e);
+                    break; // try next path candidate
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                    break;
+                }
+            }
+        }
+    }
+
+    let detail = last_err
+        .map(|e| e.to_string())
+        .unwrap_or_else(|| "no candidate URL succeeded".into());
+    Err(AppError::other(format!(
+        "AI models: could not list models. Tried: {}. Last error: {detail}. \
+         Tip: set Base URL to the API root that serves chat completions \
+         (often ends with /v1, e.g. http://127.0.0.1:8317/v1).",
+        tried.join(", ")
+    )))
+}
+
+fn is_auth_error(err: &AppError) -> bool {
+    let s = err.to_string();
+    s.contains("401")
+        || s.contains("403")
+        || s.contains("Unauthorized")
+        || s.contains("INVALID_API_KEY")
+}
+
+fn is_not_found(err: &AppError) -> bool {
+    let s = err.to_string();
+    s.contains("404") || s.contains("Not Found")
+}
+
+async fn fetch_models_once(
+    client: &Client,
+    url: &str,
+    api_key: Option<&str>,
+) -> AppResult<Vec<String>> {
+    let mut req = client.get(url).timeout(Duration::from_secs(30));
+    if let Some(key) = api_key.filter(|k| !k.is_empty()) {
+        req = req.bearer_auth(key);
+    }
+    let resp = req.send().await?;
+    let resp = ensure_success(resp, "AI models").await?;
+    let body: Value = resp.json().await.map_err(|e| {
+        AppError::other(format!("AI models: invalid JSON response: {e}"))
+    })?;
+    parse_models_response(&body)
+}
+
+/// Parse an OpenAI-style models JSON body into a sorted, de-duplicated id list.
+fn parse_models_response(body: &Value) -> AppResult<Vec<String>> {
+    let mut ids: Vec<String> = Vec::new();
+    let push_id = |ids: &mut Vec<String>, id: &str| {
+        let id = id.trim();
+        if !id.is_empty() {
+            ids.push(id.to_string());
+        }
+    };
+
+    if let Some(arr) = body.get("data").and_then(|d| d.as_array()) {
+        for item in arr {
+            if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                push_id(&mut ids, id);
+            } else if let Some(id) = item.as_str() {
+                push_id(&mut ids, id);
+            }
+        }
+    } else if let Some(arr) = body.as_array() {
+        for item in arr {
+            if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                push_id(&mut ids, id);
+            } else if let Some(id) = item.as_str() {
+                push_id(&mut ids, id);
+            }
+        }
+    } else {
+        return Err(AppError::other(
+            "AI models: unexpected response shape (expected { data: [{ id }] })",
+        ));
+    }
+
+    ids.sort_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
+    ids.dedup();
+    if ids.is_empty() {
+        return Err(AppError::other("AI models: endpoint returned an empty list"));
+    }
+    Ok(ids)
 }
 
 impl Provider {
@@ -232,6 +481,114 @@ pub async fn complete_chat(
     Ok(outcome.text)
 }
 
+/// Probe the configured endpoint with a tiny completion.
+///
+/// Returns a short success detail (model + latency) or a classified error:
+/// auth / not found / timeout / model / other — so the UI can show a clear fix.
+pub async fn test_connection(
+    client: &Client,
+    provider: Option<String>,
+    api_key: Option<String>,
+    model: Option<String>,
+    base_url: Option<String>,
+) -> AppResult<String> {
+    let cfg = match AiConfig::new(provider, api_key, model, base_url) {
+        Ok(c) => c,
+        Err(e) => return Err(classify_ai_error(&e)),
+    };
+    let started = std::time::Instant::now();
+    let result = complete_chat(
+        client,
+        &cfg,
+        "You are a connection probe. Reply with exactly the two letters: ok",
+        "ping",
+        16,
+    )
+    .await;
+    match result {
+        Ok(text) => {
+            let ms = started.elapsed().as_millis();
+            let snippet = text.trim().chars().take(40).collect::<String>();
+            Ok(format!(
+                "ok · model={} · {}ms{}",
+                cfg.model(),
+                ms,
+                if snippet.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · reply={snippet}")
+                }
+            ))
+        }
+        Err(e) => Err(classify_ai_error(&e)),
+    }
+}
+
+/// Rewrite opaque transport/API failures into actionable messages.
+pub fn classify_ai_error(err: &AppError) -> AppError {
+    let s = err.to_string();
+    let lower = s.to_ascii_lowercase();
+
+    if lower.contains("noaikey") || s.contains("noAiKey") {
+        return AppError::other(
+            "AI: missing API key. Paste a key, or for a local OpenAI-compatible \
+             server leave the key empty and set Base URL.",
+        );
+    }
+    if lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("deadline")
+    {
+        return AppError::other(
+            "AI: request timed out. Check Base URL reachability, proxy settings, \
+             and that the local server is running.",
+        );
+    }
+    if lower.contains("dns")
+        || lower.contains("name or service not known")
+        || lower.contains("failed to lookup")
+        || lower.contains("nodename nor servname")
+    {
+        return AppError::other(
+            "AI: cannot resolve host in Base URL. Check the hostname spelling.",
+        );
+    }
+    if lower.contains("connection refused")
+        || lower.contains("connect error")
+        || lower.contains("error sending request")
+        || lower.contains("tcp connect")
+    {
+        return AppError::other(
+            "AI: cannot connect to Base URL. Is the server listening, and is the \
+             port correct?",
+        );
+    }
+    if is_auth_error(err) {
+        return AppError::other(
+            "AI: authentication failed (401/403). Check the API key, or clear it \
+             for a local server that needs no auth.",
+        );
+    }
+    if is_not_found(err) {
+        return AppError::other(
+            "AI: endpoint not found (404). Base URL should be the API root \
+             (often ends with /v1), not the full /chat/completions path.",
+        );
+    }
+    if lower.contains("model")
+        && (lower.contains("not found")
+            || lower.contains("does not exist")
+            || lower.contains("invalid model")
+            || lower.contains("unknown model"))
+    {
+        return AppError::other(format!(
+            "AI: model not accepted by the server. Use “Fetch models” or enter a \
+             valid id. Detail: {s}"
+        ));
+    }
+    AppError::other(s)
+}
+
 async fn stream_anthropic(
     client: &Client,
     cfg: &AiConfig,
@@ -285,11 +642,15 @@ async fn stream_openai(
             { "role": "user", "content": user },
         ],
     });
-    let request = client
+    let mut request = client
         .post(format!("{}/chat/completions", cfg.base_url))
-        .bearer_auth(&cfg.api_key)
         .timeout(AI_REQUEST_TIMEOUT)
         .json(&body);
+    // Local OpenAI-compatible proxies often need no auth; only attach the
+    // header when a key is configured so we don't send `Bearer ` empty.
+    if !cfg.api_key.is_empty() {
+        request = request.bearer_auth(&cfg.api_key);
+    }
     let resp = tokio::select! {
         _ = cancel.cancelled() => {
             return Ok(ChatOutcome {
@@ -445,7 +806,10 @@ fn extract_delta(v: &Value, provider: Provider) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_delta, extract_error, stream_chat, AiConfig, Provider};
+    use super::{
+        extract_delta, extract_error, models_url_candidates, parse_models_response,
+        resolve_openai_endpoint, stream_chat, AiConfig, Provider,
+    };
     use reqwest::Client;
     use serde_json::json;
     use tokio_util::sync::CancellationToken;
@@ -635,13 +999,26 @@ mod tests {
 
     #[test]
     fn config_rejects_a_whitespace_only_api_key() {
-        // Trimmed to empty — treated as "no key set", not a usable credential.
-        // `AiConfig` deliberately holds no `Debug` impl (it carries a secret),
-        // so match the result rather than `unwrap_err`.
-        match AiConfig::new(Some("openai".into()), Some("   \n".into()), None, None) {
-            Ok(_) => panic!("a whitespace-only key must not be accepted"),
+        // Anthropic still requires a real key — whitespace-only trims to empty
+        // and must fail. OpenAI-compatible providers accept an empty key (local
+        // proxies), so this assertion is Anthropic-specific.
+        match AiConfig::new(Some("anthropic".into()), Some("   \n".into()), None, None) {
+            Ok(_) => panic!("a whitespace-only key must not be accepted for Anthropic"),
             Err(e) => assert!(e.to_string().contains("noAiKey")),
         }
+    }
+
+    #[test]
+    fn openai_compatible_allows_empty_api_key() {
+        let cfg = AiConfig::new(
+            Some("openai".into()),
+            Some("  ".into()),
+            None,
+            Some("http://127.0.0.1:8317".into()),
+        )
+        .expect("local OpenAI-compatible endpoints may run without a key");
+        assert!(cfg.api_key.is_empty());
+        assert_eq!(cfg.base_url, "http://127.0.0.1:8317");
     }
 
     #[test]
@@ -682,5 +1059,58 @@ mod tests {
         )
         .unwrap();
         assert_eq!(cfg.model, "gpt-4.1-mini");
+    }
+
+    #[test]
+    fn parse_models_response_handles_canonical_and_bare_array() {
+        let canonical = json!({
+            "data": [
+                { "id": "gpt-4.1-mini" },
+                { "id": "gpt-4o" },
+                { "id": "gpt-4.1-mini" },
+            ]
+        });
+        let ids = parse_models_response(&canonical).unwrap();
+        assert_eq!(ids, vec!["gpt-4.1-mini", "gpt-4o"]);
+
+        let bare = json!(["b-model", "a-model"]);
+        let ids = parse_models_response(&bare).unwrap();
+        assert_eq!(ids, vec!["a-model", "b-model"]);
+    }
+
+    #[test]
+    fn resolve_openai_endpoint_rejects_anthropic() {
+        match resolve_openai_endpoint(Some("anthropic"), Some("k"), None) {
+            Ok(_) => panic!("anthropic must not list models via OpenAI path"),
+            Err(e) => assert!(e.to_string().contains("Anthropic")),
+        }
+    }
+
+    #[test]
+    fn resolve_openai_endpoint_allows_empty_key_for_local_proxy() {
+        let (key, url) =
+            resolve_openai_endpoint(Some("openai"), Some(""), Some("http://127.0.0.1:8317/v1/"))
+                .unwrap();
+        assert_eq!(key, "");
+        assert_eq!(url, "http://127.0.0.1:8317/v1");
+    }
+
+    #[test]
+    fn models_url_candidates_cover_common_proxy_layouts() {
+        let bare = models_url_candidates("http://127.0.0.1:8317");
+        let urls: Vec<&str> = bare.iter().map(|(u, _)| u.as_str()).collect();
+        assert!(urls.contains(&"http://127.0.0.1:8317/models"));
+        assert!(urls.contains(&"http://127.0.0.1:8317/v1/models"));
+        // Chat root for the /v1 hit must be …/v1
+        let v1 = bare
+            .iter()
+            .find(|(u, _)| u.ends_with("/v1/models"))
+            .unwrap();
+        assert_eq!(v1.1, "http://127.0.0.1:8317/v1");
+
+        let with_v1 = models_url_candidates("https://api.openai.com/v1");
+        assert!(with_v1
+            .iter()
+            .any(|(u, _)| u == "https://api.openai.com/v1/models"));
     }
 }

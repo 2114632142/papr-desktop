@@ -10,6 +10,7 @@ mod setup;
 mod toon;
 
 use clap::{Parser, Subcommand};
+use papr_core::models::ArticleSortMode;
 use papr_core::db;
 use papr_core::ingestion::{fetch, parse, refresh};
 use papr_core::models::ArticleQuery;
@@ -612,11 +613,11 @@ fn cmd_home(path: &Path) -> Result<String, AxiError> {
     let feeds = db::list_feeds(&conn).map_err(db_err)?;
 
     // Most recent unread first; fall back to recent reads when the inbox is clear.
-    let recent = db::list_articles(&conn, &ArticleQuery::All, true, None, false, 10, 0)
+    let recent = db::list_articles(&conn, &ArticleQuery::All, true, None, false, ArticleSortMode::Recency, 10, 0)
         .map_err(db_err)?;
     let inbox_clear = recent.is_empty();
     let recent = if inbox_clear {
-        db::list_articles(&conn, &ArticleQuery::All, false, None, false, 10, 0).map_err(db_err)?
+        db::list_articles(&conn, &ArticleQuery::All, false, None, false, ArticleSortMode::Recency, 10, 0).map_err(db_err)?
     } else {
         recent
     };
@@ -710,7 +711,7 @@ fn cmd_list(path: &Path, args: ListArgs) -> Result<String, AxiError> {
     let (query, unread_only) = resolve_query(&args);
     let limit = clamp_limit(args.limit);
     let offset = clamp_offset(args.offset);
-    let rows = db::list_articles(&conn, &query, unread_only, None, false, limit, offset)
+    let rows = db::list_articles(&conn, &query, unread_only, None, false, ArticleSortMode::Recency, limit, offset)
         .map_err(db_err)?;
     let total = count_articles(&conn, &query, unread_only).map_err(db_err)?;
 
@@ -764,7 +765,7 @@ fn cmd_read(path: &Path, args: ReadArgs) -> Result<String, AxiError> {
         } else {
             ArticleQuery::Tag(args.tag.unwrap())
         };
-        db::list_articles(&conn, &query, args.unread, None, false, clamp_limit(args.limit), 0)
+        db::list_articles(&conn, &query, args.unread, None, false, ArticleSortMode::Recency, clamp_limit(args.limit), 0)
             .map_err(db_err)?
             .into_iter()
             .map(|a| a.id)
