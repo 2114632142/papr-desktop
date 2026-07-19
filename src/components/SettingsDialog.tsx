@@ -11,6 +11,7 @@ import { LANGUAGES, setLanguage, type Language } from "../i18n";
 import { feedHost } from "../lib/feedMeta";
 import { modKey, modCombo } from "../lib/platform";
 import { reportError } from "../toast";
+import { errorText } from "../lib/errors";
 import { checkForUpdates } from "../lib/updater";
 import { downloadFile } from "../lib/download";
 import { NO_AUTOCORRECT } from "../lib/inputProps";
@@ -1715,17 +1716,106 @@ function DangerZone({ onToast }: { onToast: (m: string) => void }) {
  *  services. The reader can override this per translation, but only temporarily. */
 type TranslateEngine = "llm" | "google" | "deepl" | "bing";
 
+type AiProviderKind = "anthropic" | "openai" | "deepseek";
+
+/** One named AI endpoint config — local proxy, OpenAI cloud, DeepSeek, etc. */
+interface AiProfile {
+  id: string;
+  name: string;
+  provider: AiProviderKind;
+  apiKey: string;
+  model: string;
+  baseUrl: string;
+  modelTranslate: string;
+  modelDigest: string;
+}
+
+const AI_PROFILES_KEY = "ai_profiles";
+const AI_PROFILE_ACTIVE_KEY = "ai_profile_active";
+
+function newProfileId(): string {
+  return `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function parseProfiles(raw: string | null | undefined): AiProfile[] {
+  if (!raw?.trim()) return [];
+  try {
+    const v = JSON.parse(raw) as unknown;
+    if (!Array.isArray(v)) return [];
+    return v
+      .map((item): AiProfile | null => {
+        if (!item || typeof item !== "object") return null;
+        const o = item as Record<string, unknown>;
+        const id = typeof o.id === "string" && o.id ? o.id : newProfileId();
+        const name =
+          typeof o.name === "string" && o.name.trim()
+            ? o.name.trim()
+            : "Profile";
+        const provider: AiProviderKind =
+          o.provider === "openai" || o.provider === "deepseek"
+            ? o.provider
+            : "anthropic";
+        return {
+          id,
+          name,
+          provider,
+          apiKey: typeof o.apiKey === "string" ? o.apiKey : "",
+          model: typeof o.model === "string" ? o.model : "",
+          baseUrl: typeof o.baseUrl === "string" ? o.baseUrl : "",
+          modelTranslate:
+            typeof o.modelTranslate === "string" ? o.modelTranslate : "",
+          modelDigest: typeof o.modelDigest === "string" ? o.modelDigest : "",
+        };
+      })
+      .filter((p): p is AiProfile => p != null);
+  } catch {
+    return [];
+  }
+}
+
+function profileFromForm(p: {
+  id: string;
+  name: string;
+  provider: AiProviderKind;
+  apiKey: string;
+  model: string;
+  baseUrl: string;
+  modelTranslate: string;
+  modelDigest: string;
+}): AiProfile {
+  return {
+    id: p.id,
+    name: p.name.trim() || "Profile",
+    provider: p.provider,
+    apiKey: p.apiKey.trim(),
+    model: p.model.trim(),
+    baseUrl: p.baseUrl.trim(),
+    modelTranslate: p.modelTranslate.trim(),
+    modelDigest: p.modelDigest.trim(),
+  };
+}
+
 /** Real AI provider configuration — backing the AI summary feature, plus the
  *  default translation engine + language and the engines' credentials. */
 function AiSettingsGroup({ onToast }: { onToast: (m: string) => void }) {
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
-  const [provider, setProvider] = useState<"anthropic" | "openai" | "deepseek">(
-    "anthropic",
-  );
+  const [provider, setProvider] = useState<AiProviderKind>("anthropic");
   const [apiKey, setApiKey] = useState("");
   const [model, setModel] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
+  // Optional per-feature model overrides (blank = use default model).
+  const [modelTranslate, setModelTranslate] = useState("");
+  const [modelDigest, setModelDigest] = useState("");
+  // Named profiles for one-click local / cloud switch.
+  const [profiles, setProfiles] = useState<AiProfile[]>([]);
+  const [activeProfileId, setActiveProfileId] = useState<string>("");
+  const [profileName, setProfileName] = useState("");
+  // Models discovered via OpenAI-compatible GET /models.
+  const [modelOptions, setModelOptions] = useState<string[]>([]);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<string | null>(null);
   // Default engine + target language for translation. Empty lang = follow the UI
   // language until the user picks one.
   const [engine, setEngine] = useState<TranslateEngine>("llm");
@@ -1733,6 +1823,82 @@ function AiSettingsGroup({ onToast }: { onToast: (m: string) => void }) {
   const savedKey = useRef("");
   const savedModel = useRef("");
   const savedBaseUrl = useRef("");
+  const savedModelTranslate = useRef("");
+  const savedModelDigest = useRef("");
+  const savedProfileName = useRef("");
+  const profilesRef = useRef<AiProfile[]>([]);
+  const activeIdRef = useRef("");
+
+  useEffect(() => {
+    profilesRef.current = profiles;
+  }, [profiles]);
+  useEffect(() => {
+    activeIdRef.current = activeProfileId;
+  }, [activeProfileId]);
+
+  const applyProfileToForm = (p: AiProfile) => {
+    setProvider(p.provider);
+    setApiKey(p.apiKey);
+    savedKey.current = p.apiKey;
+    setModel(p.model);
+    savedModel.current = p.model;
+    setBaseUrl(p.baseUrl);
+    savedBaseUrl.current = p.baseUrl;
+    setModelTranslate(p.modelTranslate);
+    savedModelTranslate.current = p.modelTranslate;
+    setModelDigest(p.modelDigest);
+    savedModelDigest.current = p.modelDigest;
+    setProfileName(p.name);
+    savedProfileName.current = p.name;
+    setModelOptions([]);
+    setTestResult(null);
+  };
+
+  const persistLiveSettings = async (p: AiProfile) => {
+    await Promise.all([
+      api.setSetting("ai_provider", p.provider),
+      api.setSetting("ai_api_key", p.apiKey),
+      api.setSetting("ai_model", p.model),
+      api.setSetting("ai_base_url", p.baseUrl),
+      api.setSetting("ai_model_translate", p.modelTranslate),
+      api.setSetting("ai_model_digest", p.modelDigest),
+      api.setSetting(AI_PROFILE_ACTIVE_KEY, p.id),
+    ]);
+    qc.invalidateQueries({ queryKey: ["setting", "ai_api_key"] });
+    qc.invalidateQueries({ queryKey: ["setting", "ai_provider"] });
+  };
+
+  const writeProfiles = async (list: AiProfile[], activeId: string) => {
+    setProfiles(list);
+    profilesRef.current = list;
+    setActiveProfileId(activeId);
+    activeIdRef.current = activeId;
+    await Promise.all([
+      api.setSetting(AI_PROFILES_KEY, JSON.stringify(list)),
+      api.setSetting(AI_PROFILE_ACTIVE_KEY, activeId),
+    ]);
+  };
+
+  /** Snapshot the form into the active profile entry (memory + disk). */
+  const snapshotFormIntoProfiles = async (
+    list: AiProfile[],
+    activeId: string,
+  ): Promise<AiProfile[]> => {
+    const current = profileFromForm({
+      id: activeId,
+      name: profileName,
+      provider,
+      apiKey,
+      model,
+      baseUrl,
+      modelTranslate,
+      modelDigest,
+    });
+    const next = list.map((p) => (p.id === activeId ? current : p));
+    if (!next.some((p) => p.id === activeId)) next.push(current);
+    await writeProfiles(next, activeId);
+    return next;
+  };
 
   useEffect(() => {
     Promise.all([
@@ -1740,29 +1906,90 @@ function AiSettingsGroup({ onToast }: { onToast: (m: string) => void }) {
       api.getSetting("ai_api_key"),
       api.getSetting("ai_model"),
       api.getSetting("ai_base_url"),
+      api.getSetting("ai_model_translate"),
+      api.getSetting("ai_model_digest"),
+      api.getSetting(AI_PROFILES_KEY),
+      api.getSetting(AI_PROFILE_ACTIVE_KEY),
       api.getSetting("translate_engine"),
       api.getSetting("translate_target_lang"),
     ])
-      .then(([p, k, m, b, eng, tl]) => {
-        if (p === "openai" || p === "anthropic" || p === "deepseek")
-          setProvider(p);
-        if (k) {
-          setApiKey(k);
-          savedKey.current = k;
+      .then(async ([p, k, m, b, mt, md, profilesRaw, activeRaw, eng, tl]) => {
+        const providerVal: AiProviderKind =
+          p === "openai" || p === "deepseek" || p === "anthropic"
+            ? p
+            : "anthropic";
+        const live: AiProfile = {
+          id: "default",
+          name: "Default",
+          provider: providerVal,
+          apiKey: k ?? "",
+          model: m ?? "",
+          baseUrl: b ?? "",
+          modelTranslate: mt ?? "",
+          modelDigest: md ?? "",
+        };
+
+        let list = parseProfiles(profilesRaw);
+        if (list.length === 0) {
+          // Seed from whatever is currently configured + a blank local template.
+          const local: AiProfile = {
+            id: newProfileId(),
+            name: "Local",
+            provider: "openai",
+            apiKey: "",
+            model: "",
+            baseUrl: "http://127.0.0.1:8317/v1",
+            modelTranslate: "",
+            modelDigest: "",
+          };
+          const cloud: AiProfile = {
+            ...live,
+            id: newProfileId(),
+            name:
+              providerVal === "deepseek"
+                ? "DeepSeek"
+                : providerVal === "openai"
+                  ? "OpenAI"
+                  : "Cloud",
+          };
+          list = [cloud, local];
+          await api.setSetting(AI_PROFILES_KEY, JSON.stringify(list));
         }
-        if (m) {
-          setModel(m);
-          savedModel.current = m;
-        }
-        if (b) {
-          setBaseUrl(b);
-          savedBaseUrl.current = b;
-        }
+
+        let activeId =
+          (activeRaw && list.some((x) => x.id === activeRaw) && activeRaw) ||
+          list[0].id;
+
+        // Prefer the stored active profile's values for the form; if live
+        // settings drifted (edited elsewhere), keep live fields on the active
+        // profile so the form matches what the app is actually using.
+        const active = list.find((x) => x.id === activeId) ?? list[0];
+        activeId = active.id;
+        const merged: AiProfile = {
+          ...active,
+          provider: providerVal,
+          apiKey: k ?? active.apiKey,
+          model: m ?? active.model,
+          baseUrl: b ?? active.baseUrl,
+          modelTranslate: mt ?? active.modelTranslate,
+          modelDigest: md ?? active.modelDigest,
+        };
+        list = list.map((x) => (x.id === activeId ? merged : x));
+        await api.setSetting(AI_PROFILES_KEY, JSON.stringify(list));
+        await api.setSetting(AI_PROFILE_ACTIVE_KEY, activeId);
+
+        setProfiles(list);
+        profilesRef.current = list;
+        setActiveProfileId(activeId);
+        activeIdRef.current = activeId;
+        applyProfileToForm(merged);
+
         if (eng === "google" || eng === "deepl" || eng === "bing" || eng === "llm")
           setEngine(eng);
         if (tl) setTranslateLang(tl);
       })
       .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const save = (key: string, value: string, label: string) => {
@@ -1770,6 +1997,30 @@ function AiSettingsGroup({ onToast }: { onToast: (m: string) => void }) {
       .setSetting(key, value)
       .then(() => onToast(t("settings.advanced.aiSaved", { label })))
       .catch((e) => reportError(e));
+  };
+
+  /** Save one live setting and keep the active profile in sync. */
+  const saveField = async (
+    key: string,
+    value: string,
+    label: string,
+    patch: Partial<AiProfile>,
+  ) => {
+    try {
+      await api.setSetting(key, value);
+      const id = activeIdRef.current;
+      if (id) {
+        const next = profilesRef.current.map((p) =>
+          p.id === id ? { ...p, ...patch } : p,
+        );
+        setProfiles(next);
+        profilesRef.current = next;
+        await api.setSetting(AI_PROFILES_KEY, JSON.stringify(next));
+      }
+      onToast(t("settings.advanced.aiSaved", { label }));
+    } catch (e) {
+      reportError(e);
+    }
   };
 
   const placeholder =
@@ -1786,9 +2037,280 @@ function AiSettingsGroup({ onToast }: { onToast: (m: string) => void }) {
         ? "https://api.deepseek.com"
         : "https://api.anthropic.com/v1";
 
+  const openaiCompatible = provider === "openai" || provider === "deepseek";
+
+  const switchProfile = async (nextId: string) => {
+    if (!nextId || nextId === activeIdRef.current) return;
+    try {
+      // Save current form into the profile we're leaving.
+      await snapshotFormIntoProfiles(profilesRef.current, activeIdRef.current);
+      const target = profilesRef.current.find((p) => p.id === nextId);
+      if (!target) return;
+      applyProfileToForm(target);
+      setActiveProfileId(nextId);
+      activeIdRef.current = nextId;
+      await persistLiveSettings(target);
+      onToast(
+        t("settings.advanced.aiProfileSwitched", { name: target.name }),
+      );
+    } catch (e) {
+      reportError(e);
+    }
+  };
+
+  const addProfile = async () => {
+    try {
+      let list = await snapshotFormIntoProfiles(
+        profilesRef.current,
+        activeIdRef.current,
+      );
+      const p: AiProfile = {
+        id: newProfileId(),
+        name: t("settings.advanced.aiProfileNewName"),
+        provider: "openai",
+        apiKey: "",
+        model: "",
+        baseUrl: "",
+        modelTranslate: "",
+        modelDigest: "",
+      };
+      list = [...list, p];
+      await writeProfiles(list, p.id);
+      applyProfileToForm(p);
+      await persistLiveSettings(p);
+      onToast(t("settings.advanced.aiProfileCreated", { name: p.name }));
+    } catch (e) {
+      reportError(e);
+    }
+  };
+
+  const deleteProfile = async () => {
+    const id = activeIdRef.current;
+    if (profilesRef.current.length <= 1) {
+      onToast(t("settings.advanced.aiProfileKeepOne"));
+      return;
+    }
+    try {
+      const list = profilesRef.current.filter((p) => p.id !== id);
+      const next = list[0];
+      await writeProfiles(list, next.id);
+      applyProfileToForm(next);
+      await persistLiveSettings(next);
+      onToast(t("settings.advanced.aiProfileDeleted"));
+    } catch (e) {
+      reportError(e);
+    }
+  };
+
+  const renameActiveProfile = async (name: string) => {
+    const trimmed = name.trim() || t("settings.advanced.aiProfileNewName");
+    setProfileName(trimmed);
+    if (trimmed === savedProfileName.current) return;
+    savedProfileName.current = trimmed;
+    const id = activeIdRef.current;
+    const next = profilesRef.current.map((p) =>
+      p.id === id ? { ...p, name: trimmed } : p,
+    );
+    try {
+      await writeProfiles(next, id);
+      onToast(
+        t("settings.advanced.aiSaved", {
+          label: t("settings.advanced.aiProfileNameLabel"),
+        }),
+      );
+    } catch (e) {
+      reportError(e);
+    }
+  };
+
+  const fetchModels = async () => {
+    if (!openaiCompatible) {
+      onToast(t("settings.advanced.aiFetchModelsAnthropic"));
+      return;
+    }
+    setFetchingModels(true);
+    try {
+      const result = await api.listAiModels({
+        provider,
+        apiKey: apiKey.trim() || null,
+        baseUrl: baseUrl.trim() || null,
+      });
+      const ids = result.models;
+      setModelOptions(ids);
+
+      // If discovery found models under e.g. …/v1 while the form had no
+      // suffix, persist the working root so chat completions hit the same path.
+      const resolved = (result.resolvedBaseUrl || "").trim().replace(/\/+$/, "");
+      const current = baseUrl.trim().replace(/\/+$/, "");
+      if (resolved && resolved !== current) {
+        setBaseUrl(resolved);
+        savedBaseUrl.current = resolved;
+        await saveField(
+          "ai_base_url",
+          resolved,
+          t("settings.advanced.aiBaseUrlLabel"),
+          { baseUrl: resolved },
+        );
+      }
+
+      // If the current model is empty or not in the list, pick the first.
+      if (ids.length > 0 && (!model.trim() || !ids.includes(model.trim()))) {
+        const pick = ids[0];
+        setModel(pick);
+        savedModel.current = pick;
+        await saveField(
+          "ai_model",
+          pick,
+          t("settings.advanced.aiModelLabel"),
+          { model: pick },
+        );
+      }
+      onToast(t("settings.advanced.aiFetchModelsDone", { count: ids.length }));
+    } catch (e) {
+      reportError(e);
+    } finally {
+      setFetchingModels(false);
+    }
+  };
+
+  const testConnection = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const detail = await api.testAiConnection({
+        provider,
+        apiKey: apiKey.trim() || null,
+        model: model.trim() || null,
+        baseUrl: baseUrl.trim() || null,
+      });
+      setTestResult(detail);
+      onToast(t("settings.advanced.aiTestOk"));
+    } catch (e) {
+      // Prefer detail from AppError {code,detail}; fall back to localised text.
+      const msg =
+        e &&
+        typeof e === "object" &&
+        "detail" in e &&
+        (e as { detail?: string | null }).detail
+          ? String((e as { detail?: string | null }).detail)
+          : errorText(e);
+      setTestResult(msg);
+      reportError(e);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const modelField = (
+    value: string,
+    setValue: (v: string) => void,
+    saved: { current: string },
+    settingKey: string,
+    label: string,
+    ph: string,
+    patchKey: keyof AiProfile,
+  ) => (
+    <div className="ai-model-row">
+      {modelOptions.length > 0 ? (
+        <select
+          className="s-select"
+          value={value}
+          onChange={(e) => {
+            const v = e.target.value;
+            setValue(v);
+            saved.current = v;
+            void saveField(settingKey, v, label, { [patchKey]: v });
+          }}
+        >
+          <option value="">{ph}</option>
+          {value && !modelOptions.includes(value) && (
+            <option value={value}>{value}</option>
+          )}
+          {modelOptions.map((id) => (
+            <option key={id} value={id}>
+              {id}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input
+          className="s-text-input"
+          type="text"
+          {...NO_AUTOCORRECT}
+          value={value}
+          placeholder={ph}
+          onChange={(e) => setValue(e.target.value)}
+          onBlur={() => {
+            const trimmed = value.trim();
+            if (trimmed !== value) setValue(trimmed);
+            if (trimmed !== saved.current) {
+              saved.current = trimmed;
+              void saveField(settingKey, trimmed, label, {
+                [patchKey]: trimmed,
+              });
+            }
+          }}
+        />
+      )}
+    </div>
+  );
+
   return (
     <div className="settings-group">
       <h3 className="settings-group-title">{t("settings.advanced.aiSummary")}</h3>
+
+      <Row
+        label={t("settings.advanced.aiProfile")}
+        desc={t("settings.advanced.aiProfileDesc")}
+      >
+        <div className="ai-profile-row">
+          <select
+            className="s-select"
+            value={activeProfileId}
+            onChange={(e) => void switchProfile(e.target.value)}
+            aria-label={t("settings.advanced.aiProfile")}
+          >
+            {profiles.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="s-btn"
+            onClick={() => void addProfile()}
+            title={t("settings.advanced.aiProfileAdd")}
+          >
+            {t("settings.advanced.aiProfileAdd")}
+          </button>
+          <button
+            type="button"
+            className="s-btn"
+            onClick={() => void deleteProfile()}
+            disabled={profiles.length <= 1}
+            title={t("settings.advanced.aiProfileDelete")}
+          >
+            {t("settings.advanced.aiProfileDelete")}
+          </button>
+        </div>
+      </Row>
+
+      <Row
+        label={t("settings.advanced.aiProfileName")}
+        desc={t("settings.advanced.aiProfileNameDesc")}
+      >
+        <input
+          className="s-text-input"
+          type="text"
+          {...NO_AUTOCORRECT}
+          value={profileName}
+          placeholder={t("settings.advanced.aiProfileNewName")}
+          onChange={(e) => setProfileName(e.target.value)}
+          onBlur={() => void renameActiveProfile(profileName)}
+        />
+      </Row>
+
       <Row
         label={t("settings.advanced.aiProvider")}
         desc={t("settings.advanced.aiProviderDesc")}
@@ -1797,11 +2319,15 @@ function AiSettingsGroup({ onToast }: { onToast: (m: string) => void }) {
           value={provider}
           options={[
             { value: "anthropic", label: "Anthropic" },
-            { value: "openai", label: "OpenAI" },
+            {
+              value: "openai",
+              label: t("settings.advanced.aiProviderOpenaiCompat"),
+            },
             { value: "deepseek", label: "DeepSeek" },
           ]}
           onChange={(v) => {
-            setProvider(v);
+            const next = v as AiProviderKind;
+            setProvider(next);
             // The model name and base URL are provider-specific — carrying
             // them over would send e.g. an OpenAI model to Anthropic. Clear
             // both so the backend falls back to the new provider's defaults.
@@ -1809,18 +2335,28 @@ function AiSettingsGroup({ onToast }: { onToast: (m: string) => void }) {
             savedModel.current = "";
             setBaseUrl("");
             savedBaseUrl.current = "";
+            setModelOptions([]);
             Promise.all([
-              api.setSetting("ai_provider", v),
+              api.setSetting("ai_provider", next),
               api.setSetting("ai_model", ""),
               api.setSetting("ai_base_url", ""),
             ])
-              .then(() =>
+              .then(async () => {
+                const id = activeIdRef.current;
+                const updated = profilesRef.current.map((p) =>
+                  p.id === id
+                    ? { ...p, provider: next, model: "", baseUrl: "" }
+                    : p,
+                );
+                setProfiles(updated);
+                profilesRef.current = updated;
+                await api.setSetting(AI_PROFILES_KEY, JSON.stringify(updated));
                 onToast(
                   t("settings.advanced.aiSaved", {
                     label: t("settings.advanced.aiProviderLabel"),
                   }),
-                ),
-              )
+                );
+              })
               .catch((e) => reportError(e));
           }}
         />
@@ -1843,7 +2379,12 @@ function AiSettingsGroup({ onToast }: { onToast: (m: string) => void }) {
             if (trimmed !== apiKey) setApiKey(trimmed);
             if (trimmed !== savedKey.current) {
               savedKey.current = trimmed;
-              save("ai_api_key", trimmed, t("settings.advanced.aiApiKeyLabel"));
+              void saveField(
+                "ai_api_key",
+                trimmed,
+                t("settings.advanced.aiApiKeyLabel"),
+                { apiKey: trimmed },
+              );
             }
           }}
         />
@@ -1852,24 +2393,74 @@ function AiSettingsGroup({ onToast }: { onToast: (m: string) => void }) {
         label={t("settings.advanced.aiModel")}
         desc={t("settings.advanced.aiModelDesc")}
       >
-        <input
-          className="s-text-input"
-          type="text"
-          {...NO_AUTOCORRECT}
-          value={model}
-          placeholder={placeholder}
-          onChange={(e) => setModel(e.target.value)}
-          onBlur={() => {
-            // Trim before persisting — a pasted model name with a stray
-            // space / newline yields a "model not found" from the provider.
-            const trimmed = model.trim();
-            if (trimmed !== model) setModel(trimmed);
-            if (trimmed !== savedModel.current) {
-              savedModel.current = trimmed;
-              save("ai_model", trimmed, t("settings.advanced.aiModelLabel"));
-            }
-          }}
-        />
+        <div className="ai-model-row">
+          {modelOptions.length > 0 ? (
+            <select
+              className="s-select"
+              value={model}
+              onChange={(e) => {
+                const v = e.target.value;
+                setModel(v);
+                savedModel.current = v;
+                void saveField(
+                  "ai_model",
+                  v,
+                  t("settings.advanced.aiModelLabel"),
+                  { model: v },
+                );
+              }}
+              aria-label={t("settings.advanced.aiModel")}
+            >
+              {/* Keep a free-text option if the saved model isn't in the list. */}
+              {model && !modelOptions.includes(model) && (
+                <option value={model}>{model}</option>
+              )}
+              {modelOptions.map((id) => (
+                <option key={id} value={id}>
+                  {id}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              className="s-text-input"
+              type="text"
+              {...NO_AUTOCORRECT}
+              value={model}
+              placeholder={placeholder}
+              onChange={(e) => setModel(e.target.value)}
+              onBlur={() => {
+                // Trim before persisting — a pasted model name with a stray
+                // space / newline yields a "model not found" from the provider.
+                const trimmed = model.trim();
+                if (trimmed !== model) setModel(trimmed);
+                if (trimmed !== savedModel.current) {
+                  savedModel.current = trimmed;
+                  void saveField(
+                    "ai_model",
+                    trimmed,
+                    t("settings.advanced.aiModelLabel"),
+                    { model: trimmed },
+                  );
+                }
+              }}
+              list="ai-model-suggestions"
+            />
+          )}
+          {openaiCompatible && (
+            <button
+              type="button"
+              className="s-btn"
+              onClick={fetchModels}
+              disabled={fetchingModels}
+              title={t("settings.advanced.aiFetchModelsDesc")}
+            >
+              {fetchingModels
+                ? t("settings.advanced.aiFetchModelsLoading")
+                : t("settings.advanced.aiFetchModels")}
+            </button>
+          )}
+        </div>
       </Row>
       <Row
         label={t("settings.advanced.aiBaseUrl")}
@@ -1887,10 +2478,65 @@ function AiSettingsGroup({ onToast }: { onToast: (m: string) => void }) {
             if (trimmed !== baseUrl) setBaseUrl(trimmed);
             if (trimmed !== savedBaseUrl.current) {
               savedBaseUrl.current = trimmed;
-              save("ai_base_url", trimmed, t("settings.advanced.aiBaseUrlLabel"));
+              void saveField(
+                "ai_base_url",
+                trimmed,
+                t("settings.advanced.aiBaseUrlLabel"),
+                { baseUrl: trimmed },
+              );
             }
           }}
         />
+      </Row>
+      <Row
+        label={t("settings.advanced.aiModelTranslate")}
+        desc={t("settings.advanced.aiModelTranslateDesc")}
+      >
+        {modelField(
+          modelTranslate,
+          setModelTranslate,
+          savedModelTranslate,
+          "ai_model_translate",
+          t("settings.advanced.aiModelTranslateLabel"),
+          t("settings.advanced.aiModelOverridePlaceholder"),
+          "modelTranslate",
+        )}
+      </Row>
+      <Row
+        label={t("settings.advanced.aiModelDigest")}
+        desc={t("settings.advanced.aiModelDigestDesc")}
+      >
+        {modelField(
+          modelDigest,
+          setModelDigest,
+          savedModelDigest,
+          "ai_model_digest",
+          t("settings.advanced.aiModelDigestLabel"),
+          t("settings.advanced.aiModelOverridePlaceholder"),
+          "modelDigest",
+        )}
+      </Row>
+      <Row
+        label={t("settings.advanced.aiTest")}
+        desc={t("settings.advanced.aiTestDesc")}
+      >
+        <div className="ai-test-row">
+          <button
+            type="button"
+            className="s-btn"
+            onClick={testConnection}
+            disabled={testing}
+          >
+            {testing
+              ? t("settings.advanced.aiTestLoading")
+              : t("settings.advanced.aiTest")}
+          </button>
+          {testResult && (
+            <span className="ai-test-result" title={testResult}>
+              {testResult}
+            </span>
+          )}
+        </div>
       </Row>
       <Row
         label={t("settings.advanced.translateEngine")}

@@ -658,9 +658,11 @@ button { font-family: inherit; }
   align-items: center;
   gap: 4px;
   background: var(--panel);
+  min-width: 0;
 }
 .sb-footer button {
   width: 28px; height: 28px;
+  flex-shrink: 0;
   background: none; border: 0;
   color: var(--muted);
   border-radius: 6px;
@@ -669,7 +671,54 @@ button { font-family: inherit; }
   transition: background .12s, color .12s;
 }
 .sb-footer button:hover { background: var(--hover); color: var(--ink-2); }
-.sb-footer .spacer { flex: 1; }
+.sb-footer .spacer { flex: 1; min-width: 4px; }
+
+/* Last-refresh summary in the sidebar footer — compact status type, not body UI. */
+.sb-refresh-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--ui);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+  color: var(--muted);
+  user-select: none;
+}
+.sb-refresh-status .sb-refresh-label {
+  font-weight: 550;
+  color: var(--ink-3, var(--muted));
+}
+.sb-refresh-status .sb-refresh-nums {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+.sb-refresh-status .sb-refresh-sep {
+  color: var(--muted);
+  opacity: 0.72;
+}
+.sb-refresh-status button {
+  width: auto;
+  height: auto;
+  padding: 0 4px;
+  margin-left: 2px;
+  font-family: var(--ui);
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--accent, var(--ink-2));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.sb-refresh-status button:hover {
+  background: transparent;
+  color: var(--ink);
+}
 
 /* Drag-sort */
 .sb-item.dragging { opacity: 0.4; }
@@ -3135,6 +3184,54 @@ button { font-family: inherit; }
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.digest-day-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.digest-day-select {
+  max-width: 160px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--hair);
+  border-radius: 7px;
+  background: var(--panel-2);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-family: var(--ui);
+}
+
+.digest-btn-icon {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.digest-chevron-flip {
+  display: inline-flex;
+  transform: scaleX(-1);
+}
+
+.digest-archive-badge {
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--panel-2);
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  padding: 1px 8px;
+  vertical-align: middle;
+}
+
+.digest-editions {
+  display: inline-flex;
+  gap: 4px;
 }
 .digest-btn {
   display: inline-flex;
@@ -3218,6 +3315,220 @@ button { font-family: inherit; }
   display: inline-flex;
   margin-top: 8px;
 }
+
+/* ═════════════════════════════════════════════════════════════════════════════
+   ━ UI Enhancement: Sort Control, Stats Panel, Highlights Export
+   ═════════════════════════════════════════════════════════════════════════════ */
+
+/* ── Sort Control (ArticleList header) ──────────────────────────────────────── */
+.sort-control {
+  display: inline-flex;
+  gap: 2px;
+  background: var(--panel-2);
+  padding: 2px;
+  border-radius: 6px;
+  margin: 12px 0;
+}
+
+.sort-control button {
+  padding: 6px 12px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  transition: all 150ms ease-out;
+  font-family: var(--ui);
+}
+
+.sort-control button:hover:not(.active) {
+  background: var(--hover);
+}
+
+.sort-control button.active {
+  background: var(--accent);
+  color: white;
+}
+
+/* ── Stats Panel ────────────────────────────────────────────────────────────── */
+.stats-container {
+  padding: 24px;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 24px;
+  margin: 24px 0;
+}
+
+.stats-card {
+  background: var(--panel-2);
+  border-radius: 8px;
+  padding: 16px;
+  border: 1px solid var(--hair);
+}
+
+.stats-metric {
+  text-align: center;
+  padding: 12px 0;
+}
+
+.stats-metric-value {
+  font-size: 28px;
+  font-weight: 600;
+  color: var(--accent);
+  line-height: 1;
+  font-family: var(--ui);
+}
+
+.stats-metric-label {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  font-family: var(--ui);
+}
+
+.stats-title {
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--ink);
+  margin-bottom: 24px;
+  font-family: var(--ui);
+}
+
+.stats-loading {
+  padding: 24px;
+  color: var(--muted);
+  font-family: var(--ui);
+  font-size: 13px;
+}
+
+.stats-text-grid,
+.stats-text-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--panel-2);
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.stats-text-list {
+  margin: 0;
+}
+
+.stats-text-list-numbered {
+  list-style: none;
+}
+
+.stats-text-row,
+.stats-text-list-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--hair);
+  font-family: var(--ui);
+}
+
+.stats-text-row:last-child,
+.stats-text-list-row:last-child {
+  border-bottom: none;
+}
+
+.stats-text-label {
+  font-size: 13px;
+  color: var(--muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stats-text-value {
+  font-size: 13px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  text-align: right;
+}
+
+.stats-section {
+  margin-top: 28px;
+}
+
+.stats-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0 0 10px;
+  color: var(--ink);
+  font-family: var(--ui);
+}
+
+/* AI model row: text/select + fetch button */
+.ai-model-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.ai-model-row .s-text-input,
+.ai-model-row .s-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.ai-model-row .s-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.ai-test-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+.ai-test-result {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+  font-family: var(--ui);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-profile-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.ai-profile-row .s-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.ai-profile-row .s-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 [data-reduce-motion="true"] .digest-bar {
   backdrop-filter: none;
   background: var(--reader);

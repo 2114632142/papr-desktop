@@ -6,12 +6,18 @@ const listArticles = vi.fn();
 const getSetting = vi.fn();
 const aiDigest = vi.fn();
 const cancelAiDigest = vi.fn();
+const listDigestArchiveDays = vi.fn();
+const getDigestArchive = vi.fn();
+const saveDigestArchive = vi.fn();
 
 vi.mock("../api", () => ({
   listArticles: (...args: unknown[]) => listArticles(...args),
   getSetting: (...args: unknown[]) => getSetting(...args),
   aiDigest: (...args: unknown[]) => aiDigest(...args),
   cancelAiDigest: (...args: unknown[]) => cancelAiDigest(...args),
+  listDigestArchiveDays: (...args: unknown[]) => listDigestArchiveDays(...args),
+  getDigestArchive: (...args: unknown[]) => getDigestArchive(...args),
+  saveDigestArchive: (...args: unknown[]) => saveDigestArchive(...args),
 }));
 
 vi.mock("../store", () => ({
@@ -74,6 +80,9 @@ describe("DigestView", () => {
       k === "ai_api_key" ? "sk-test" : null,
     );
     cancelAiDigest.mockResolvedValue(undefined);
+    listDigestArchiveDays.mockResolvedValue([]);
+    getDigestArchive.mockResolvedValue(null);
+    saveDigestArchive.mockResolvedValue(undefined);
   });
   afterEach(() => cleanup());
 

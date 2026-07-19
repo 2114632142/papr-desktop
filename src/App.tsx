@@ -18,6 +18,7 @@ import Sidebar from "./components/Sidebar";
 import ArticleList from "./components/ArticleList";
 import Reader from "./components/Reader";
 import DigestView from "./components/DigestView";
+import StatsPanel from "./components/StatsPanel";
 import CommandPalette, { type CommandAction } from "./components/CommandPalette";
 import SettingsDialog from "./components/SettingsDialog";
 import AddFeedDialog from "./components/AddFeedDialog";
@@ -531,6 +532,8 @@ export default function App() {
           <ArticleList onToast={showToast} />
           {view === "digest" ? (
             <DigestView onOpenSettings={openSettings} />
+          ) : view === "stats" ? (
+            <StatsPanel />
           ) : (
             <Reader onToast={showToast} />
           )}

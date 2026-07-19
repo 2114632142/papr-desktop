@@ -101,6 +101,7 @@ export default function Sidebar({
   const select = useUi((s) => s.select);
   const view = useUi((s) => s.view);
   const openDigest = useUi((s) => s.openDigest);
+  const openStats = useUi((s) => s.openStats);
   const showCounts = useUi((s) => s.prefs.showSidebarCounts);
   const unreadOnly = useUi((s) => s.prefs.sidebarUnreadOnly);
   const setPref = useUi((s) => s.setPref);
@@ -588,6 +589,12 @@ export default function Sidebar({
           label={t("smart.digest")}
           active={view === "digest"}
           onClick={() => openDigest()}
+        />
+        <SbItem
+          icon="sort"
+          label={t("sidebar.statistics")}
+          active={view === "stats"}
+          onClick={() => openStats()}
         />
         <SbItem
           icon="inbox"

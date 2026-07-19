@@ -32,7 +32,10 @@ const ALLOWED_ATTRS: Record<string, Set<string>> = {
   th: new Set(["colspan", "rowspan", "scope"]),
 };
 
-const SAFE_HREF = /^(https?:|mailto:)/i;
+// External + in-app deep links. `papr://article/{id}` is how digests (and other
+// AI surfaces) jump into the reader — it must survive sanitization so the
+// DigestView click handler can open the article.
+const SAFE_HREF = /^(https?:|mailto:|papr:)/i;
 
 function sanitizeElement(el: Element) {
   // Depth-first: process children before the element may be unwrapped.
@@ -58,7 +61,15 @@ function sanitizeElement(el: Element) {
   if (tag === "a") {
     const href = (el.getAttribute("href") ?? "").trim();
     if (SAFE_HREF.test(href)) {
-      el.setAttribute("rel", "noopener noreferrer nofollow");
+      // Only mark external navigations; in-app deep links stay in the webview
+      // and are handled by the host click handler.
+      if (/^(https?:|mailto:)/i.test(href)) {
+        el.setAttribute("rel", "noopener noreferrer nofollow");
+      }
+      // Make digest "Read" links visually obvious as clickable.
+      if (/^papr:/i.test(href)) {
+        el.classList.add("digest-article-link");
+      }
     } else {
       el.removeAttribute("href");
     }

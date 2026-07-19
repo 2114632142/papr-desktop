@@ -39,7 +39,7 @@ export function resolveMode(mode: Mode): ResolvedMode {
 }
 export type Density = "compact" | "cozy" | "spacious";
 /** Which surface owns the right-hand reading pane. */
-export type AppView = "reader" | "digest";
+export type AppView = "reader" | "digest" | "stats";
 
 export type ViewMode = "list" | "card";
 export type StartupView = "all" | "unread" | "starred" | "today" | "last";
@@ -189,6 +189,8 @@ interface UiState {
   openArticle: (id: number | null) => void;
   /** Switch the reading pane to the daily digest (first-class smart view). */
   openDigest: () => void;
+  /** Switch the reading pane to statistics (Phase 1: UI placeholder). */
+  openStats: () => void;
 
   toggleUnreadOnly: () => void;
   toggleSort: () => void;
@@ -346,6 +348,12 @@ export const useUi = create<UiState>((set, get) => ({
     set({
       view: "digest",
       // Keep list selection; only the reading pane switches to DigestView.
+      selectedArticleId: null,
+    }),
+  openStats: () =>
+    set({
+      view: "stats",
+      // Keep list selection; only the reading pane switches to StatsPanel.
       selectedArticleId: null,
     }),
   // Toggling a filter/sort rebuilds the list, so re-anchor to the newest page.

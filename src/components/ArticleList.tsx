@@ -81,15 +81,36 @@ export default function ArticleList({ onToast }: Props) {
   const [hover, setHover] = useState<Hover | null>(null);
   const hoverTimer = useRef<number | undefined>(undefined);
 
+  // UI Enhancement: Smart sorting (Phase 4)
+  const [sortMode, setSortMode] = useState<api.ArticleSortMode>(() => {
+    const saved = localStorage.getItem("articleSortMode");
+    if (saved === "priority" || saved === "engagement" || saved === "recency") {
+      return saved;
+    }
+    return "recency";
+  });
+
+  useEffect(() => {
+    localStorage.setItem("articleSortMode", sortMode);
+  }, [sortMode]);
+
   // Offset-anchored, *bidirectional* paging. `pageParam` is the row offset of a
   // page, so any page can be the starting one (`initialPageParam: listAnchor`).
   // Opening a deep article from search anchors here so the list loads only that
   // article's page; the user can then page newer (up) or older (down) from it.
   const browse = useInfiniteQuery({
-    queryKey: ["articles", query, unreadOnly, sortOldest, listAnchor],
+    queryKey: ["articles", query, unreadOnly, sortOldest, sortMode, listAnchor],
     initialPageParam: listAnchor,
     queryFn: ({ pageParam }) =>
-      api.listArticles(query, unreadOnly, null, sortOldest, PAGE, pageParam as number),
+      api.listArticles(
+        query,
+        unreadOnly,
+        null,
+        sortOldest,
+        PAGE,
+        pageParam as number,
+        sortMode,
+      ),
     getNextPageParam: (last, _all, lastParam) =>
       last.length < PAGE ? undefined : (lastParam as number) + PAGE,
     getPreviousPageParam: (_first, _all, firstParam) =>
@@ -163,7 +184,7 @@ export default function ArticleList({ onToast }: Props) {
   const prevBaseRef = useRef(baseOffset);
   const listSigRef = useRef("");
   useLayoutEffect(() => {
-    const sig = `${JSON.stringify(query)}|${unreadOnly}|${sortOldest}|${listAnchor}`;
+    const sig = `${JSON.stringify(query)}|${unreadOnly}|${sortOldest}|${sortMode}|${listAnchor}`;
     const prev = prevBaseRef.current;
     prevBaseRef.current = baseOffset;
     if (sig !== listSigRef.current) {
@@ -174,7 +195,7 @@ export default function ArticleList({ onToast }: Props) {
       const el = scrollRef.current;
       if (el) el.scrollTop += (prev - baseOffset) * rowEstimate;
     }
-  }, [baseOffset, query, unreadOnly, sortOldest, listAnchor, rowEstimate]);
+  }, [baseOffset, query, unreadOnly, sortOldest, sortMode, listAnchor, rowEstimate]);
 
   // The article we're keeping in view. A one-shot scroll lands on *estimated*
   // row heights when the list hasn't measured yet — fatal for long rows (an
@@ -247,14 +268,14 @@ export default function ArticleList({ onToast }: Props) {
     lookupRef.current = selectedId;
     const target = selectedId;
     api
-      .articleIndex(query, false, sortOldest, target)
+      .articleIndex(query, false, sortOldest, target, sortMode)
       .then((rank) => {
         if (useUi.getState().selectedArticleId !== target) return;
         if (rank != null) setLocate({ id: target, rank });
       })
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, items]);
+  }, [selectedId, items, sortMode]);
 
   // Drive the located article into view. If it's outside the loaded window,
   // jump the paging anchor to its page so the list reloads *only* there (rather
@@ -282,7 +303,7 @@ export default function ArticleList({ onToast }: Props) {
   useEffect(() => {
     lookupRef.current = null;
     setLocate(null);
-  }, [query, unreadOnly, sortOldest]);
+  }, [query, unreadOnly, sortOldest, sortMode]);
 
   useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
 
@@ -294,7 +315,7 @@ export default function ArticleList({ onToast }: Props) {
   useEffect(() => {
     window.clearTimeout(hoverTimer.current);
     setHover(null);
-  }, [query, unreadOnly, sortOldest]);
+  }, [query, unreadOnly, sortOldest, sortMode]);
 
   // Jump back to the top of the list whenever the sidebar selection changes.
   // The scroll container stays mounted across the query swap, so without this
@@ -497,9 +518,15 @@ export default function ArticleList({ onToast }: Props) {
         </h1>
         <div className="list-meta">
           <button
-            className={`list-meta-btn ${!sortOldest ? "on" : ""}`}
+            className={`list-meta-btn ${!sortOldest && sortMode === "recency" ? "on" : ""}`}
             onClick={toggleSort}
-            title={t("articleList.sort")}
+            title={
+              sortMode === "recency"
+                ? t("articleList.sort")
+                : t("articleList.sortRecencyOnly")
+            }
+            disabled={sortMode !== "recency"}
+            style={sortMode !== "recency" ? { opacity: 0.45 } : undefined}
           >
             <Icon name={sortOldest ? "arrow-up" : "arrow-down"} size={12} />
             {sortOldest ? t("articleList.oldestFirst") : t("articleList.newestFirst")}
@@ -522,6 +549,50 @@ export default function ArticleList({ onToast }: Props) {
             {t("articleList.markRead")}
           </button>
         </div>
+      </div>
+
+      {/* Smart sort control (Phase 4) */}
+      <div
+        className="sort-control"
+        role="group"
+        aria-label={t("articleList.sortModes")}
+      >
+        <button
+          type="button"
+          className={sortMode === "recency" ? "active" : ""}
+          onClick={() => {
+            setSortMode("recency");
+            useUi.getState().setListAnchor(0);
+          }}
+          title={t("articleList.sortRecencyHint")}
+          aria-pressed={sortMode === "recency"}
+        >
+          {t("articleList.sortRecency")}
+        </button>
+        <button
+          type="button"
+          className={sortMode === "priority" ? "active" : ""}
+          onClick={() => {
+            setSortMode("priority");
+            useUi.getState().setListAnchor(0);
+          }}
+          title={t("articleList.sortPriorityHint")}
+          aria-pressed={sortMode === "priority"}
+        >
+          {t("articleList.sortPriority")}
+        </button>
+        <button
+          type="button"
+          className={sortMode === "engagement" ? "active" : ""}
+          onClick={() => {
+            setSortMode("engagement");
+            useUi.getState().setListAnchor(0);
+          }}
+          title={t("articleList.sortEngagementHint")}
+          aria-pressed={sortMode === "engagement"}
+        >
+          {t("articleList.sortEngagement")}
+        </button>
       </div>
 
       <div className="list-scroll" ref={scrollRef}>
