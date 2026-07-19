@@ -198,6 +198,38 @@ pub enum ArticleQuery {
     Tag(i64),
 }
 
+/// How the article list is ordered (Phase 4 smart sorting).
+///
+/// Serialized as a lowercase string (`"recency"` / `"priority"` / `"engagement"`)
+/// so the Tauri boundary stays a simple string without an extra tagged enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ArticleSortMode {
+    #[default]
+    Recency,
+    Priority,
+    Engagement,
+}
+
+impl ArticleSortMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ArticleSortMode::Recency => "recency",
+            ArticleSortMode::Priority => "priority",
+            ArticleSortMode::Engagement => "engagement",
+        }
+    }
+
+    /// Parse a frontend / CLI string. Unknown values fall back to Recency.
+    pub fn parse(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "priority" => ArticleSortMode::Priority,
+            "engagement" => ArticleSortMode::Engagement,
+            _ => ArticleSortMode::Recency,
+        }
+    }
+}
+
 /// Live progress for a refresh run, streamed to the frontend over an ipc::Channel.
 //
 // `rename_all_fields` is required in addition to `rename_all`: the latter only
@@ -215,4 +247,58 @@ pub enum RefreshProgress {
     Started { total: usize },
     FeedDone { feed_id: i64, new_articles: usize, error: Option<String> },
     Finished { new_articles: usize },
+}
+
+/// Daily reading statistics for a time period.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyStats {
+    pub date: String, // "2026-07-18"
+    pub articles_read: i64,
+    pub articles_starred: i64,
+}
+
+/// Weekly/monthly aggregated reading statistics.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeframeStats {
+    pub period_label: String, // "This Week" or "This Month"
+    pub total_read: i64,
+    pub total_starred: i64,
+    pub daily_breakdown: Vec<DailyStats>,
+}
+
+/// Top feeds by engagement metrics.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedEngagement {
+    pub feed_id: i64,
+    pub title: String,
+    pub articles_read: i64,
+    pub articles_starred: i64,
+    pub engagement_score: f64, // 0.0 to 1.0
+}
+
+/// Current reading streak and pace.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadingStreak {
+    pub current_streak_days: i64,
+    pub last_read_date: Option<String>,
+    pub avg_articles_per_day: f64,
+}
+
+/// One saved daily digest (morning or evening).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DigestArchive {
+    /// Local calendar day `YYYY-MM-DD`.
+    pub day: String,
+    /// `"morning"` | `"evening"`.
+    pub edition: String,
+    pub markdown: String,
+    /// `"ai"` | `"local"`.
+    pub mode: String,
+    /// Unix epoch milliseconds when the digest was produced.
+    pub generated_at: Option<i64>,
 }

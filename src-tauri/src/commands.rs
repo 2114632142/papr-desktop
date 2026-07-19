@@ -365,6 +365,10 @@ pub async fn refresh_feeds(
 
 // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ articles â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+/// List articles for the middle pane.
+///
+/// `sort_mode` is `"recency"` | `"priority"` | `"engagement"`.
+/// Omitted / unknown values fall back to recency.
 #[tauri::command]
 pub async fn list_articles(
     state: State<'_, AppState>,
@@ -372,9 +376,14 @@ pub async fn list_articles(
     unread_only: bool,
     search: Option<String>,
     oldest_first: bool,
+    sort_mode: Option<String>,
     limit: i64,
     offset: i64,
 ) -> AppResult<Vec<ArticleSummary>> {
+    let mode = sort_mode
+        .as_deref()
+        .map(ArticleSortMode::parse)
+        .unwrap_or_default();
     let conn = state.read().await;
     db::list_articles(
         &conn,
@@ -382,6 +391,7 @@ pub async fn list_articles(
         unread_only,
         search.as_deref(),
         oldest_first,
+        mode,
         limit,
         offset,
     )
@@ -397,10 +407,15 @@ pub async fn article_index(
     query: ArticleQuery,
     unread_only: bool,
     oldest_first: bool,
+    sort_mode: Option<String>,
     article_id: i64,
 ) -> AppResult<Option<i64>> {
+    let mode = sort_mode
+        .as_deref()
+        .map(ArticleSortMode::parse)
+        .unwrap_or_default();
     let conn = state.read().await;
-    db::article_index(&conn, &query, unread_only, oldest_first, article_id)
+    db::article_index(&conn, &query, unread_only, oldest_first, mode, article_id)
 }
 
 #[tauri::command]
@@ -664,16 +679,132 @@ pub async fn set_setting(state: State<'_, AppState>, key: String, value: String)
     db::set_setting(&conn, &key, &value)
 }
 
+// ── digest archive ──────────────────────────────────────────────────────
+
+/// Read a persisted morning/evening digest from the application SQLite DB.
+#[tauri::command]
+pub async fn get_digest_archive(
+    state: State<'_, AppState>,
+    day: String,
+    edition: String,
+) -> AppResult<Option<DigestArchive>> {
+    let conn = state.read().await;
+    db::get_digest_archive(&conn, &day, &edition)
+}
+
+/// Persist a digest after generation. Keeping it at the IPC boundary makes it
+/// durable across reloads and browser-profile resets, unlike localStorage.
+#[tauri::command]
+pub async fn save_digest_archive(
+    state: State<'_, AppState>,
+    digest: DigestArchive,
+) -> AppResult<()> {
+    let conn = state.db.lock().await;
+    db::save_digest_archive(&conn, &digest)?;
+    db::prune_digest_archives(&conn, 60)?;
+    Ok(())
+}
+
+/// Dates that have at least one saved digest, newest first.
+#[tauri::command]
+pub async fn list_digest_archive_days(state: State<'_, AppState>) -> AppResult<Vec<String>> {
+    let conn = state.read().await;
+    db::list_digest_archive_days(&conn)
+}
+
 // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ AI â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /// Load the AI provider configuration from the settings table.
 fn load_ai_config(conn: &rusqlite::Connection) -> AppResult<AiConfig> {
-    AiConfig::new(
-        db::get_setting(conn, "ai_provider")?,
-        db::get_setting(conn, "ai_api_key")?,
-        db::get_setting(conn, "ai_model")?,
-        db::get_setting(conn, "ai_base_url")?,
+    load_ai_config_for(conn, "default")
+}
+
+/// Load AI config, optionally overriding the model for a feature.
+///
+/// `purpose`: `"default"` / `"summary"` → `ai_model`;
+/// `"translate"` → `ai_model_translate` then `ai_model`;
+/// `"digest"` → `ai_model_digest` then `ai_model`.
+fn load_ai_config_for(conn: &rusqlite::Connection, purpose: &str) -> AppResult<AiConfig> {
+    let provider = db::get_setting(conn, "ai_provider")?;
+    let api_key = db::get_setting(conn, "ai_api_key")?;
+    let base_url = db::get_setting(conn, "ai_base_url")?;
+    let model = match purpose {
+        "translate" => db::get_setting(conn, "ai_model_translate")?
+            .filter(|s| !s.trim().is_empty())
+            .or(db::get_setting(conn, "ai_model")?),
+        "digest" => db::get_setting(conn, "ai_model_digest")?
+            .filter(|s| !s.trim().is_empty())
+            .or(db::get_setting(conn, "ai_model")?),
+        _ => db::get_setting(conn, "ai_model")?,
+    };
+    AiConfig::new(provider, api_key, model, base_url).map_err(|e| ai::classify_ai_error(&e))
+}
+
+/// List model ids from an OpenAI-compatible `/models` endpoint.
+///
+/// Optional `provider` / `api_key` / `base_url` override the saved settings so
+/// the Settings form can fetch models from values the user has typed but not
+/// yet blurred/saved. Empty key is allowed (local proxies). Returns the model
+/// ids plus the resolved API root (may append `/v1` when that is where models live).
+#[tauri::command]
+pub async fn list_ai_models(
+    state: State<'_, AppState>,
+    provider: Option<String>,
+    api_key: Option<String>,
+    base_url: Option<String>,
+) -> AppResult<ai::ListedModels> {
+    let (p, k, b) = {
+        let conn = state.read().await;
+        let p = provider
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| db::get_setting(&conn, "ai_provider").ok().flatten());
+        let k = api_key
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| db::get_setting(&conn, "ai_api_key").ok().flatten());
+        let b = base_url
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| db::get_setting(&conn, "ai_base_url").ok().flatten());
+        (p, k, b)
+    };
+    let http = state.http();
+    ai::list_models(
+        &http,
+        p.as_deref(),
+        k.as_deref(),
+        b.as_deref(),
     )
+    .await
+    .map_err(|e| ai::classify_ai_error(&e))
+}
+
+/// Send a tiny completion to verify provider / key / base URL / model.
+/// Optional overrides use the Settings form's current (possibly unsaved) values.
+#[tauri::command]
+pub async fn test_ai_connection(
+    state: State<'_, AppState>,
+    provider: Option<String>,
+    api_key: Option<String>,
+    model: Option<String>,
+    base_url: Option<String>,
+) -> AppResult<String> {
+    let (p, k, m, b) = {
+        let conn = state.read().await;
+        let p = provider
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| db::get_setting(&conn, "ai_provider").ok().flatten());
+        let k = api_key
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| db::get_setting(&conn, "ai_api_key").ok().flatten());
+        let m = model
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| db::get_setting(&conn, "ai_model").ok().flatten());
+        let b = base_url
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| db::get_setting(&conn, "ai_base_url").ok().flatten());
+        (p, k, m, b)
+    };
+    let http = state.http();
+    ai::test_connection(&http, p, k, m, b).await
 }
 
 /// Stream a chat completion to the webview `on_token` channel, then emit the
@@ -717,7 +848,7 @@ fn build_translate_selection(
         "google" => translate::Selection::Google,
         "bing" => translate::Selection::Bing,
         "deepl" => translate::Selection::Deepl,
-        _ => translate::Selection::Llm(load_ai_config(conn)?),
+        _ => translate::Selection::Llm(load_ai_config_for(conn, "translate")?),
     })
 }
 
@@ -762,7 +893,7 @@ pub async fn ai_summarize(
         (
             title,
             body,
-            load_ai_config(&conn)?,
+            load_ai_config_for(&conn, "summary")?,
             response_language(&conn),
         )
     };
@@ -881,7 +1012,7 @@ pub async fn ai_digest(
         let (cfg, articles, lang) = {
             let conn = state.read().await;
             (
-                load_ai_config(&conn)?,
+                load_ai_config_for(&conn, "digest")?,
                 // P0: recent articles (true "today" window lands in P1). Cap at 40
                 // so the prompt stays within the existing token budget.
                 db::digest_source(&conn, 40)?,
@@ -1831,4 +1962,44 @@ mod tests {
         let got = referer_candidates("https://ex.com/a.png", Some("https://ex.com/"));
         assert_eq!(got, vec![None, Some("https://ex.com/".to_string())]);
     }
+}
+
+// ═════════════════════════════════════════════════════════════════
+// ━ Reading Statistics Commands (Phase 2 UI Enhancement)
+// ═════════════════════════════════════════════════════════════════
+
+use papr_core::models::{DailyStats, TimeframeStats, FeedEngagement, ReadingStreak};
+
+/// Get daily reading statistics for the past N days.
+#[tauri::command]
+pub async fn stats_daily_breakdown(
+    state: State<'_, AppState>,
+    days: i64,
+) -> AppResult<Vec<DailyStats>> {
+    let conn = state.read().await;
+    db::stats_daily_breakdown(&conn, days)
+}
+
+/// Get aggregated statistics for a timeframe (weekly, monthly, all-time).
+#[tauri::command]
+pub async fn stats_timeframe(state: State<'_, AppState>, days: i64) -> AppResult<TimeframeStats> {
+    let conn = state.read().await;
+    db::stats_timeframe(&conn, days)
+}
+
+/// Get top feeds by engagement (articles read + starred).
+#[tauri::command]
+pub async fn top_feeds_by_engagement(
+    state: State<'_, AppState>,
+    limit: i64,
+) -> AppResult<Vec<FeedEngagement>> {
+    let conn = state.read().await;
+    db::top_feeds_by_engagement(&conn, limit)
+}
+
+/// Get reading streak and pace metrics.
+#[tauri::command]
+pub async fn reading_streak(state: State<'_, AppState>) -> AppResult<ReadingStreak> {
+    let conn = state.read().await;
+    db::reading_streak(&conn)
 }

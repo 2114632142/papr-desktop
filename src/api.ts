@@ -97,6 +97,9 @@ export function refreshFeeds(
 }
 
 // ── articles ──
+/** Browse sort mode for the article list (Phase 4). */
+export type ArticleSortMode = "recency" | "priority" | "engagement";
+
 export const listArticles = (
   query: ArticleQuery,
   unreadOnly: boolean,
@@ -104,12 +107,14 @@ export const listArticles = (
   oldestFirst: boolean,
   limit: number,
   offset: number,
+  sortMode: ArticleSortMode = "recency",
 ) =>
   invoke<ArticleSummary[]>("list_articles", {
     query,
     unreadOnly,
     search,
     oldestFirst,
+    sortMode,
     limit,
     offset,
   });
@@ -122,11 +127,13 @@ export const articleIndex = (
   unreadOnly: boolean,
   oldestFirst: boolean,
   articleId: number,
+  sortMode: ArticleSortMode = "recency",
 ) =>
   invoke<number | null>("article_index", {
     query,
     unreadOnly,
     oldestFirst,
+    sortMode,
     articleId,
   });
 
@@ -192,6 +199,39 @@ export function aiTranslate(
   return invoke<void>("ai_translate", { articleId, lang, engine, onEvent: channel });
 }
 
+/** List model ids from an OpenAI-compatible `/models` endpoint.
+ *  Optional overrides use the form's current (possibly unsaved) values.
+ *  `resolvedBaseUrl` may include a discovered `/v1` suffix. */
+export interface ListedAiModels {
+  models: string[];
+  resolvedBaseUrl: string;
+}
+
+export const listAiModels = (opts?: {
+  provider?: string | null;
+  apiKey?: string | null;
+  baseUrl?: string | null;
+}) =>
+  invoke<ListedAiModels>("list_ai_models", {
+    provider: opts?.provider ?? null,
+    apiKey: opts?.apiKey ?? null,
+    baseUrl: opts?.baseUrl ?? null,
+  });
+
+/** Probe the AI endpoint with a tiny completion; returns a short success detail. */
+export const testAiConnection = (opts?: {
+  provider?: string | null;
+  apiKey?: string | null;
+  model?: string | null;
+  baseUrl?: string | null;
+}) =>
+  invoke<string>("test_ai_connection", {
+    provider: opts?.provider ?? null,
+    apiKey: opts?.apiKey ?? null,
+    model: opts?.model ?? null,
+    baseUrl: opts?.baseUrl ?? null,
+  });
+
 /** Translate only the list preview fields for an article and persist them in the
  *  preview cache. */
 export const translateArticlePreview = (articleId: number, lang: string, engine: string) =>
@@ -202,6 +242,21 @@ export const getSetting = (key: string) =>
   invoke<string | null>("get_setting", { key });
 export const setSetting = (key: string, value: string) =>
   invoke<void>("set_setting", { key, value });
+
+// ── persisted digest archive ──
+export interface DigestArchive {
+  day: string;
+  edition: "morning" | "evening";
+  markdown: string;
+  mode: "ai" | "local";
+  generatedAt: number | null;
+}
+export const getDigestArchive = (day: string, edition: "morning" | "evening") =>
+  invoke<DigestArchive | null>("get_digest_archive", { day, edition });
+export const saveDigestArchive = (digest: DigestArchive) =>
+  invoke<void>("save_digest_archive", { digest });
+export const listDigestArchiveDays = () =>
+  invoke<string[]>("list_digest_archive_days");
 
 // ── storage ──
 export interface StorageStats {
@@ -215,6 +270,43 @@ export const cleanupArticles = (days: number) =>
 export const vacuumDb = () => invoke<void>("vacuum_db");
 export const resetSettings = () => invoke<void>("reset_settings");
 export const clearAllData = () => invoke<void>("clear_all_data");
+
+// ── reading statistics (Phase 2 UI Enhancement) ──
+export interface DailyStats {
+  date: string; // "2026-07-18"
+  articlesRead: number;
+  articlesStarred: number;
+}
+
+export interface TimeframeStats {
+  periodLabel: string;
+  totalRead: number;
+  totalStarred: number;
+  dailyBreakdown: DailyStats[];
+}
+
+export interface FeedEngagement {
+  feedId: number;
+  title: string;
+  articlesRead: number;
+  articlesStarred: number;
+  engagementScore: number; // 0.0 to 1.0
+}
+
+export interface ReadingStreak {
+  currentStreakDays: number;
+  lastReadDate: string | null;
+  avgArticlesPerDay: number;
+}
+
+export const statsDailyBreakdown = (days: number) =>
+  invoke<DailyStats[]>("stats_daily_breakdown", { days });
+export const statsTimeframe = (days: number) =>
+  invoke<TimeframeStats>("stats_timeframe", { days });
+export const topFeedsByEngagement = (limit: number) =>
+  invoke<FeedEngagement[]>("top_feeds_by_engagement", { limit });
+export const readingStreak = () =>
+  invoke<ReadingStreak>("reading_streak");
 
 // ── network ──
 export const applyNetworkSettings = () =>

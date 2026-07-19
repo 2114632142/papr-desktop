@@ -325,6 +325,21 @@ static MIGRATIONS: LazyLock<Migrations> = LazyLock::new(|| {
             CREATE INDEX idx_feeds_watched ON feeds(watched);
             "#,
         ),
+        // v23 — persisted daily digests (morning/evening) so history survives
+        // reinstalls of the webview profile and is backed up with the DB.
+        M::up(
+            r#"
+            CREATE TABLE digests (
+                day TEXT NOT NULL,
+                edition TEXT NOT NULL,
+                markdown TEXT NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'ai',
+                generated_at INTEGER,
+                PRIMARY KEY (day, edition)
+            );
+            CREATE INDEX idx_digests_day ON digests(day DESC);
+            "#,
+        ),
     ])
 });
 
@@ -1244,11 +1259,66 @@ fn article_filter(query: &ArticleQuery, unread_only: bool) -> (Vec<String>, Vec<
 /// The non-search ORDER BY clause shared by `list_articles` and
 /// `article_index`. See `list_articles` for why the effective date is wrapped
 /// in `datetime(COALESCE(...))`.
-fn article_order(oldest_first: bool) -> &'static str {
-    if oldest_first {
+///
+/// `sort_mode` selects the ranking algorithm (Phase 4):
+/// - **Recency**: pure effective-date order; `oldest_first` flips the direction.
+/// - **Priority**: watched feed + starred + recency weight.
+/// - **Engagement**: starred + has-highlights + feed read-ratio.
+///
+/// Non-recency modes always rank high→low and ignore `oldest_first` (that toggle
+/// only makes sense for chronological browsing).
+fn article_order(oldest_first: bool, sort_mode: ArticleSortMode) -> String {
+    let recency_tiebreak = if oldest_first && sort_mode == ArticleSortMode::Recency {
         "datetime(COALESCE(a.published_at, a.fetched_at)) ASC, a.id ASC"
     } else {
         "datetime(COALESCE(a.published_at, a.fetched_at)) DESC, a.id DESC"
+    };
+
+    match sort_mode {
+        ArticleSortMode::Recency => recency_tiebreak.to_string(),
+        ArticleSortMode::Priority => {
+            // watched_boost (2.0 / 1.0) + starred (1.5) + recency_weight (0.05..1.0)
+            // Recency weight is a step function of age in days (localtime).
+            format!(
+                "(CASE WHEN f.watched = 1 THEN 2.0 ELSE 1.0 END)
+                 + (CASE WHEN a.is_starred = 1 THEN 1.5 ELSE 0.0 END)
+                 + (CASE
+                      WHEN julianday('now', 'localtime')
+                           - julianday(datetime(COALESCE(a.published_at, a.fetched_at), 'localtime'))
+                           <= 1 THEN 1.0
+                      WHEN julianday('now', 'localtime')
+                           - julianday(datetime(COALESCE(a.published_at, a.fetched_at), 'localtime'))
+                           <= 3 THEN 0.85
+                      WHEN julianday('now', 'localtime')
+                           - julianday(datetime(COALESCE(a.published_at, a.fetched_at), 'localtime'))
+                           <= 7 THEN 0.6
+                      WHEN julianday('now', 'localtime')
+                           - julianday(datetime(COALESCE(a.published_at, a.fetched_at), 'localtime'))
+                           <= 14 THEN 0.35
+                      WHEN julianday('now', 'localtime')
+                           - julianday(datetime(COALESCE(a.published_at, a.fetched_at), 'localtime'))
+                           <= 30 THEN 0.15
+                      ELSE 0.05
+                    END)
+                 DESC, {recency_tiebreak}"
+            )
+        }
+        ArticleSortMode::Engagement => {
+            // starred (1.5) + has_highlights (1.0) + 0.5 * feed_read_ratio
+            format!(
+                "(CASE WHEN a.is_starred = 1 THEN 1.5 ELSE 0.0 END)
+                 + (CASE WHEN EXISTS (
+                        SELECT 1 FROM highlights h WHERE h.article_id = a.id
+                    ) THEN 1.0 ELSE 0.0 END)
+                 + 0.5 * COALESCE((
+                        SELECT CAST(SUM(CASE WHEN a2.is_read = 1 THEN 1 ELSE 0 END) AS REAL)
+                               / NULLIF(COUNT(*), 0)
+                        FROM articles a2
+                        WHERE a2.feed_id = a.feed_id
+                    ), 0.0)
+                 DESC, {recency_tiebreak}"
+            )
+        }
     }
 }
 
@@ -1262,9 +1332,11 @@ pub fn article_index(
     query: &ArticleQuery,
     unread_only: bool,
     oldest_first: bool,
+    sort_mode: ArticleSortMode,
     article_id: i64,
 ) -> AppResult<Option<i64>> {
     let (where_clauses, mut binds) = article_filter(query, unread_only);
+    let order = article_order(oldest_first, sort_mode);
     let sql = format!(
         "SELECT pos FROM (
              SELECT a.id AS aid,
@@ -1272,7 +1344,6 @@ pub fn article_index(
              FROM articles a JOIN feeds f ON f.id = a.feed_id
              WHERE {where_sql}
          ) WHERE aid = ?",
-        order = article_order(oldest_first),
         where_sql = where_clauses.join(" AND "),
     );
     binds.push(Value::Integer(article_id));
@@ -1289,6 +1360,7 @@ pub fn list_articles(
     unread_only: bool,
     search: Option<&str>,
     oldest_first: bool,
+    sort_mode: ArticleSortMode,
     limit: i64,
     offset: i64,
 ) -> AppResult<Vec<ArticleSummary>> {
@@ -1319,11 +1391,14 @@ pub fn list_articles(
     // `datetime()` normalises each side to a single comparable form. Backed
     // by `idx_articles_sort`, an expression index over the same wrapped
     // expression (v12) — the planner uses it for both directions, no sort.
+    //
+    // Full-text search always ranks by FTS relevance; smart sort modes only
+    // apply to the normal browse path.
     if searching {
         sql.push_str(" ORDER BY fts.rank ");
     } else {
         sql.push_str(" ORDER BY ");
-        sql.push_str(article_order(oldest_first));
+        sql.push_str(&article_order(oldest_first, sort_mode));
         sql.push(' ');
     }
     sql.push_str("LIMIT ? OFFSET ?");
@@ -2235,6 +2310,76 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> AppResult<()> {
         params![key, value],
     )?;
     Ok(())
+}
+
+// ─────────────────────────── digest archive ───────────────────────────
+
+/// Persist one completed (or last-readable partial) daily digest. Each calendar
+/// day has independent morning/evening editions; regenerating replaces only its
+/// edition. The archive travels with the SQLite database backup.
+pub fn save_digest_archive(conn: &Connection, digest: &DigestArchive) -> AppResult<()> {
+    conn.execute(
+        "INSERT INTO digests(day, edition, markdown, mode, generated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(day, edition) DO UPDATE SET
+           markdown = excluded.markdown,
+           mode = excluded.mode,
+           generated_at = excluded.generated_at",
+        params![
+            digest.day,
+            digest.edition,
+            digest.markdown,
+            digest.mode,
+            digest.generated_at,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Load one saved digest archive by local calendar day and edition.
+pub fn get_digest_archive(
+    conn: &Connection,
+    day: &str,
+    edition: &str,
+) -> AppResult<Option<DigestArchive>> {
+    conn.query_row(
+        "SELECT day, edition, markdown, mode, generated_at
+         FROM digests WHERE day = ?1 AND edition = ?2",
+        params![day, edition],
+        |r| {
+            Ok(DigestArchive {
+                day: r.get(0)?,
+                edition: r.get(1)?,
+                markdown: r.get(2)?,
+                mode: r.get(3)?,
+                generated_at: r.get(4)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
+/// Return every day with at least one archived edition, newest first.
+pub fn list_digest_archive_days(conn: &Connection) -> AppResult<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT DISTINCT day FROM digests ORDER BY day DESC")?;
+    let days = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    Ok(days)
+}
+
+/// Keep the most recent N calendar days of archived digests. Called after save;
+/// no-op for invalid/non-positive retention so callers never accidentally purge.
+pub fn prune_digest_archives(conn: &Connection, keep_days: i64) -> AppResult<usize> {
+    if keep_days <= 0 {
+        return Ok(0);
+    }
+    Ok(conn.execute(
+        "DELETE FROM digests
+         WHERE day < date('now', 'localtime', '-' || (?1 - 1) || ' days')",
+        params![keep_days],
+    )?)
 }
 
 /// Read a setting and parse it as `T`, falling back to `default` when the key
@@ -3897,7 +4042,7 @@ mod tests {
 
         // Newest-first: the dateless row (fetched 12:00) precedes the dated
         // row (published 10:00).
-        let newest = list_articles(&conn, &ArticleQuery::All, false, None, false, 50, 0).unwrap();
+        let newest = list_articles(&conn, &ArticleQuery::All, false, None, false, ArticleSortMode::Recency, 50, 0).unwrap();
         let newest_guids: Vec<i64> = newest.iter().map(|a| a.id).collect();
         let dated_id: i64 = conn
             .query_row("SELECT id FROM articles WHERE guid = 'dated'", [], |r| {
@@ -3916,13 +4061,152 @@ mod tests {
         );
 
         // Oldest-first is the exact mirror.
-        let oldest = list_articles(&conn, &ArticleQuery::All, false, None, true, 50, 0).unwrap();
+        let oldest = list_articles(&conn, &ArticleQuery::All, false, None, true, ArticleSortMode::Recency, 50, 0).unwrap();
         let oldest_guids: Vec<i64> = oldest.iter().map(|a| a.id).collect();
         assert_eq!(
             oldest_guids,
             [dated_id, dateless_id],
             "oldest-first: the earlier-published dated article must come first"
         );
+    }
+
+    #[test]
+    fn priority_sort_boosts_watched_and_starred() {
+        // watched unstarred: 2.0 + 0 + 1.0 = 3.0
+        // unwatched starred: 1.0 + 1.5 + 1.0 = 3.5  → starred wins.
+        let (conn, _) = test_db();
+        let watched = insert_feed(
+            &conn,
+            "https://watched.example/feed",
+            Some("https://watched.example"),
+            "Watched",
+            None,
+            SourceType::Rss,
+            None,
+        )
+        .unwrap();
+        set_feed_watched(&conn, watched, true).unwrap();
+        let plain = insert_feed(
+            &conn,
+            "https://plain.example/feed",
+            Some("https://plain.example"),
+            "Plain",
+            None,
+            SourceType::Rss,
+            None,
+        )
+        .unwrap();
+
+        let now = chrono::Utc::now().to_rfc3339();
+        let mk = |feed: i64, guid: &str, title: &str| -> i64 {
+            upsert_article(
+                &conn,
+                feed,
+                &NewArticle {
+                    guid: guid.into(),
+                    title: title.into(),
+                    author: None,
+                    summary: None,
+                    url: Some(format!("https://ex/{guid}")),
+                    content_html: None,
+                    body_text: String::new(),
+                    image_url: None,
+                    published_at: Some(now.clone()),
+                    enclosures: Vec::new(),
+                },
+                false,
+                &[],
+            )
+            .unwrap();
+            conn.query_row(
+                "SELECT id FROM articles WHERE guid = ?1",
+                params![guid],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        let watched_id = mk(watched, "w1", "From watched");
+        let starred_id = mk(plain, "s1", "Starred on plain");
+        conn.execute(
+            "UPDATE articles SET is_starred = 1 WHERE id = ?1",
+            params![starred_id],
+        )
+        .unwrap();
+
+        let rows = list_articles(
+            &conn,
+            &ArticleQuery::All,
+            false,
+            None,
+            false,
+            ArticleSortMode::Priority,
+            10,
+            0,
+        )
+        .unwrap();
+        let ids: Vec<i64> = rows.iter().map(|a| a.id).collect();
+        assert!(
+            ids.iter().position(|&id| id == starred_id)
+                < ids.iter().position(|&id| id == watched_id),
+            "priority: starred should rank above merely-watched; got {ids:?}"
+        );
+    }
+
+    #[test]
+    fn engagement_sort_surfaces_highlighted() {
+        let (conn, aid) = test_db();
+        let feed_id: i64 = conn
+            .query_row(
+                "SELECT feed_id FROM articles WHERE id = ?1",
+                params![aid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        upsert_article(
+            &conn,
+            feed_id,
+            &NewArticle {
+                guid: "no-hl".into(),
+                title: "No highlight".into(),
+                author: None,
+                summary: None,
+                url: Some("https://ex/no-hl".into()),
+                content_html: None,
+                body_text: String::new(),
+                image_url: None,
+                published_at: Some(chrono::Utc::now().to_rfc3339()),
+                enclosures: Vec::new(),
+            },
+            false,
+            &[],
+        )
+        .unwrap();
+        let other: i64 = conn
+            .query_row(
+                "SELECT id FROM articles WHERE guid = 'no-hl'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        insert_highlight(&conn, &hl(aid, "important", "", "", 0, "yellow", "")).unwrap();
+
+        let rows = list_articles(
+            &conn,
+            &ArticleQuery::All,
+            false,
+            None,
+            false,
+            ArticleSortMode::Engagement,
+            10,
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            rows[0].id, aid,
+            "engagement: highlighted article should rank first; got {:?}",
+            rows.iter().map(|a| a.id).collect::<Vec<_>>()
+        );
+        assert!(rows.iter().any(|a| a.id == other));
     }
 
     // ── feed rename vs. refresh ──────────────────────────────────────
@@ -4268,4 +4552,168 @@ mod tests {
             .unwrap();
         assert_eq!(name, "Tech");
     }
+}
+
+/// ═════════════════════════════════════════════════════════════════
+/// ━ Reading Statistics (Phase 2 UI Enhancement)
+/// ═════════════════════════════════════════════════════════════════
+
+use crate::models::{DailyStats, TimeframeStats, FeedEngagement, ReadingStreak};
+
+/// Get daily reading statistics for the past N days.
+/// Returns a list of daily breakdowns: date, articles_read, articles_starred.
+pub fn stats_daily_breakdown(conn: &Connection, days: i64) -> AppResult<Vec<DailyStats>> {
+    let mut stmt = conn.prepare(
+        "SELECT
+            date(datetime(COALESCE(published_at, fetched_at)), 'localtime') as date,
+            COUNT(*) as articles_read,
+            SUM(CASE WHEN is_starred = 1 THEN 1 ELSE 0 END) as starred
+         FROM articles
+         WHERE is_read = 1
+           AND datetime(COALESCE(published_at, fetched_at)) >= datetime('now', '-' || ?1 || ' days')
+         GROUP BY date
+         ORDER BY date DESC"
+    )?;
+
+    let results = stmt.query_map([days], |row| {
+        Ok(DailyStats {
+            date: row.get(0)?,
+            articles_read: row.get(1)?,
+            articles_starred: row.get::<_, Option<i64>>(2)?.unwrap_or(0),
+        })
+    })?;
+
+    let mut stats = Vec::new();
+    for result in results {
+        stats.push(result?);
+    }
+    Ok(stats)
+}
+
+/// Get aggregated statistics for a timeframe (weekly, monthly, all-time).
+pub fn stats_timeframe(conn: &Connection, days: i64) -> AppResult<TimeframeStats> {
+    let label = match days {
+        7 => "This Week",
+        30 => "This Month",
+        _ => "All Time",
+    };
+
+    let daily = stats_daily_breakdown(conn, days)?;
+
+    let (total_read, total_starred): (i64, i64) = conn.query_row(
+        "SELECT
+            COUNT(*) as read,
+            SUM(CASE WHEN is_starred = 1 THEN 1 ELSE 0 END) as starred
+         FROM articles
+         WHERE is_read = 1
+           AND datetime(COALESCE(published_at, fetched_at)) >= datetime('now', '-' || ?1 || ' days')",
+        [days],
+        |row| {
+            Ok((
+                row.get(0)?,
+                row.get::<_, Option<i64>>(1)?.unwrap_or(0),
+            ))
+        },
+    )?;
+
+    Ok(TimeframeStats {
+        period_label: label.to_string(),
+        total_read,
+        total_starred,
+        daily_breakdown: daily,
+    })
+}
+
+/// Get top feeds by engagement (articles read + starred).
+pub fn top_feeds_by_engagement(conn: &Connection, limit: i64) -> AppResult<Vec<FeedEngagement>> {
+    let mut stmt = conn.prepare(
+        "SELECT
+            f.id,
+            f.title,
+            COUNT(a.id) as articles_read,
+            SUM(CASE WHEN a.is_starred = 1 THEN 1 ELSE 0 END) as starred,
+            COUNT(a.id) as total_articles
+         FROM articles a
+         JOIN feeds f ON a.feed_id = f.id
+         WHERE a.is_read = 1
+         GROUP BY f.id, f.title
+         ORDER BY articles_read DESC
+         LIMIT ?1"
+    )?;
+
+    let results = stmt.query_map([limit], |row| {
+        let articles_read: i64 = row.get(2)?;
+        let total: i64 = row.get(4)?;
+        let engagement_score = if total > 0 {
+            articles_read as f64 / total as f64
+        } else {
+            0.0
+        };
+
+        Ok(FeedEngagement {
+            feed_id: row.get(0)?,
+            title: row.get(1)?,
+            articles_read,
+            articles_starred: row.get::<_, Option<i64>>(3)?.unwrap_or(0),
+            engagement_score,
+        })
+    })?;
+
+    let mut feeds = Vec::new();
+    for result in results {
+        feeds.push(result?);
+    }
+    Ok(feeds)
+}
+
+/// Get reading streak and pace metrics.
+pub fn reading_streak(conn: &Connection) -> AppResult<ReadingStreak> {
+    // Last date an article was marked as read
+    let last_read_date: Option<String> = conn
+        .query_row(
+            "SELECT date(datetime(MAX(COALESCE(published_at, fetched_at))), 'localtime')
+             FROM articles WHERE is_read = 1",
+            [],
+            |row| row.get(0),
+        )
+        .ok();
+
+    // Calculate streak (consecutive days with at least 1 read article, counting back from today)
+    let streak_query = "
+        WITH RECURSIVE date_series AS (
+            SELECT date('now', 'localtime') as d, 0 as streak
+            UNION ALL
+            SELECT date(d, '-1 day'),
+                   CASE WHEN (
+                       SELECT COUNT(*) FROM articles
+                       WHERE is_read = 1
+                         AND date(datetime(COALESCE(published_at, fetched_at)), 'localtime') = date(d, '-1 day')
+                   ) > 0 THEN streak + 1 ELSE 0 END
+            FROM date_series
+            WHERE streak > 0 OR date(d, '-1 day') >= date('now', 'localtime', '-365 days')
+            LIMIT 366
+        )
+        SELECT MAX(streak) FROM date_series
+    ";
+    let current_streak: i64 = conn
+        .query_row(streak_query, [], |row| row.get(0))
+        .unwrap_or(0);
+
+    // Average articles per day (over last 30 days)
+    let avg_per_day: f64 = conn
+        .query_row(
+            "SELECT COUNT(*) * 1.0 / CAST(
+                MAX(CAST((julianday('now') - julianday(datetime(COALESCE(published_at, fetched_at), 'localtime'))) AS INTEGER), 1)
+             AS REAL)
+             FROM articles WHERE is_read = 1 AND datetime(COALESCE(published_at, fetched_at)) >= datetime('now', '-30 days')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(0.0);
+
+    Ok(ReadingStreak {
+        current_streak_days: current_streak,
+        last_read_date,
+        avg_articles_per_day: (avg_per_day * 10.0).round() / 10.0, // Round to 1 decimal
+    })
 }
